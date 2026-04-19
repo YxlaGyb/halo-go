@@ -2,111 +2,167 @@ package handlers
 
 import (
 	"net/http"
-	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 
-	"openolah/internal/models"
+	"openolah/internal/extension/content"
+	"openolah/internal/extension/resource"
 )
 
 func ListTags(c *gin.Context) {
-	var tags []models.Tag
-	
-	query := db.Model(&models.Tag{})
-	
-	if err := query.Find(&tags).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch tags"})
+	opts := resource.ListOptions{
+		Page:     parseIntQuery(c, "page", 1),
+		PageSize: parseIntQuery(c, "size", 100),
+	}
+
+	tags, err := listTags(c.Request.Context(), opts)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
+	items := make([]interface{}, len(tags))
+	for i, tag := range tags {
+		items[i] = convertTagToHaloFormat(tag)
+	}
+
 	c.JSON(http.StatusOK, gin.H{
-		"items": tags,
+		"items": items,
 		"total": len(tags),
 	})
 }
 
 func CreateTag(c *gin.Context) {
-	var tag models.Tag
+	var req struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Metadata   struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+		Spec struct {
+			DisplayName string `json:"displayName"`
+			Slug        string `json:"slug"`
+			Color       string `json:"color"`
+			Cover       string `json:"cover"`
+		} `json:"spec"`
+	}
 
-	if err := c.ShouldBindJSON(&tag); err != nil {
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Create(&tag).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create tag"})
+	name := req.Metadata.Name
+	if name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
 		return
 	}
 
-	c.JSON(http.StatusCreated, tag)
+	spec := content.TagSpec{
+		DisplayName: req.Spec.DisplayName,
+		Slug:        req.Spec.Slug,
+		Color:       req.Spec.Color,
+		Cover:       req.Spec.Cover,
+	}
+
+	tag, err := createTag(c.Request.Context(), name, spec)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusCreated, convertTagToHaloFormat(*tag))
 }
 
 func GetTag(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := strconv.ParseUint(idStr, 10, 32)
+	name := c.Param("id")
+	if name == "" {
+		name = c.Param("name")
+	}
+
+	tag, err := getTag(c.Request.Context(), name)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid tag ID"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "tag not found"})
 		return
 	}
 
-	var tag models.Tag
-	if err := db.First(&tag, uint(id)).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Tag not found"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch tag"})
-		}
-		return
-	}
-
-	c.JSON(http.StatusOK, tag)
+	c.JSON(http.StatusOK, convertTagToHaloFormat(*tag))
 }
 
 func UpdateTag(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := strconv.ParseUint(idStr, 10, 32)
+	name := c.Param("id")
+	if name == "" {
+		name = c.Param("name")
+	}
+
+	tag, err := getTag(c.Request.Context(), name)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid tag ID"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "tag not found"})
 		return
 	}
 
-	var tag models.Tag
-	if err := db.First(&tag, uint(id)).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Tag not found"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch tag"})
-		}
-		return
+	var req struct {
+		Spec struct {
+			DisplayName string `json:"displayName"`
+			Slug        string `json:"slug"`
+			Color       string `json:"color"`
+			Cover       string `json:"cover"`
+		} `json:"spec"`
 	}
 
-	var updateData models.Tag
-	if err := c.ShouldBindJSON(&updateData); err != nil {
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Model(&tag).Updates(updateData).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update tag"})
+	tag.Spec.DisplayName = req.Spec.DisplayName
+	tag.Spec.Slug = req.Spec.Slug
+	tag.Spec.Color = req.Spec.Color
+	tag.Spec.Cover = req.Spec.Cover
+
+	if err := updateExtension(c.Request.Context(), tag); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusOK, tag)
+	c.JSON(http.StatusOK, convertTagToHaloFormat(*tag))
 }
 
 func DeleteTag(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := strconv.ParseUint(idStr, 10, 32)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid tag ID"})
-		return
+	name := c.Param("id")
+	if name == "" {
+		name = c.Param("name")
 	}
 
-	if err := db.Delete(&models.Tag{}, uint(id)).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete tag"})
+	gvk := resource.GroupVersionKind{
+		Group:   content.TagGroup,
+		Version: content.TagVersion,
+		Kind:    content.TagKind,
+	}
+
+	if err := deleteExtension(c.Request.Context(), name, gvk); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
 	c.JSON(http.StatusNoContent, nil)
+}
+
+func convertTagToHaloFormat(tag content.Tag) map[string]interface{} {
+	return map[string]interface{}{
+		"apiVersion": content.TagGroup + "/" + content.TagVersion,
+		"kind":       content.TagKind,
+		"metadata": map[string]interface{}{
+			"name":              tag.Metadata.Name,
+			"creationTimestamp": tag.Metadata.CreationTimestamp,
+			"labels":            tag.Metadata.Labels,
+		},
+		"spec": map[string]interface{}{
+			"displayName": tag.Spec.DisplayName,
+			"slug":        tag.Spec.Slug,
+			"color":       tag.Spec.Color,
+			"cover":       tag.Spec.Cover,
+		},
+		"status": tag.Status,
+	}
 }

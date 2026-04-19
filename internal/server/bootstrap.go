@@ -10,6 +10,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"openolah/internal/extension/resource"
+	"openolah/internal/extension/scheme"
 	"openolah/internal/handlers"
 	"openolah/internal/middleware"
 	"openolah/internal/models"
@@ -40,9 +42,19 @@ func Bootstrap(r *gin.Engine, db *gorm.DB) error {
 		return fmt.Errorf("auto migrate models: %w", err)
 	}
 
+	if err := db.AutoMigrate(&resource.ExtensionStoreRecord{}); err != nil {
+		return fmt.Errorf("auto migrate extension store: %w", err)
+	}
+
 	handlers.SetDB(db)
 	handlers.SetBackupDB(db)
 	handlers.SetStatsService(stats.NewStatsService(db))
+
+	schemeMgr := scheme.NewDefaultSchemeManager()
+	extStore := resource.NewPostgresExtensionStore(db, schemeMgr)
+	extClient := resource.NewExtensionClient(extStore, schemeMgr)
+	handlers.SetExtensionClient(extClient)
+
 	setup.InitDB(db)
 	handlers.InitBackupServices()
 	handlers.InitPluginSystem(defaultPluginDir, r)

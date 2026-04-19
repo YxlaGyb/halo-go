@@ -2,111 +2,187 @@ package handlers
 
 import (
 	"net/http"
-	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 
-	"openolah/internal/models"
+	"openolah/internal/extension/content"
+	"openolah/internal/extension/resource"
 )
 
 func ListCategories(c *gin.Context) {
-	var categories []models.Category
-	
-	query := db.Model(&models.Category{})
-	
-	if err := query.Find(&categories).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch categories"})
+	opts := resource.ListOptions{
+		Page:     parseIntQuery(c, "page", 1),
+		PageSize: parseIntQuery(c, "size", 100),
+	}
+
+	categories, err := listCategories(c.Request.Context(), opts)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
+	items := make([]interface{}, len(categories))
+	for i, cat := range categories {
+		items[i] = convertCategoryToHaloFormat(cat)
+	}
+
 	c.JSON(http.StatusOK, gin.H{
-		"items": categories,
+		"items": items,
 		"total": len(categories),
 	})
 }
 
 func CreateCategory(c *gin.Context) {
-	var category models.Category
+	var req struct {
+		APIVersion  string `json:"apiVersion"`
+		Kind        string `json:"kind"`
+		Metadata    struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+		Spec struct {
+			DisplayName  string `json:"displayName"`
+			Slug         string `json:"slug"`
+			Description  string `json:"description"`
+			Cover        string `json:"cover"`
+			Template     string `json:"template"`
+			Priority     int    `json:"priority"`
+			ParentName   string `json:"parentName"`
+			HideFromList bool   `json:"hideFromList"`
+		} `json:"spec"`
+	}
 
-	if err := c.ShouldBindJSON(&category); err != nil {
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Create(&category).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create category"})
+	name := req.Metadata.Name
+	if name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
 		return
 	}
 
-	c.JSON(http.StatusCreated, category)
+	spec := content.CategorySpec{
+		DisplayName:  req.Spec.DisplayName,
+		Slug:         req.Spec.Slug,
+		Description:  req.Spec.Description,
+		Cover:        req.Spec.Cover,
+		Template:     req.Spec.Template,
+		Priority:     req.Spec.Priority,
+		ParentName:   req.Spec.ParentName,
+		HideFromList: req.Spec.HideFromList,
+	}
+
+	cat, err := createCategory(c.Request.Context(), name, spec)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusCreated, convertCategoryToHaloFormat(*cat))
 }
 
 func GetCategory(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := strconv.ParseUint(idStr, 10, 32)
+	name := c.Param("id")
+	if name == "" {
+		name = c.Param("name")
+	}
+
+	cat, err := getCategory(c.Request.Context(), name)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid category ID"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "category not found"})
 		return
 	}
 
-	var category models.Category
-	if err := db.First(&category, uint(id)).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Category not found"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch category"})
-		}
-		return
-	}
-
-	c.JSON(http.StatusOK, category)
+	c.JSON(http.StatusOK, convertCategoryToHaloFormat(*cat))
 }
 
 func UpdateCategory(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := strconv.ParseUint(idStr, 10, 32)
+	name := c.Param("id")
+	if name == "" {
+		name = c.Param("name")
+	}
+
+	cat, err := getCategory(c.Request.Context(), name)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid category ID"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "category not found"})
 		return
 	}
 
-	var category models.Category
-	if err := db.First(&category, uint(id)).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Category not found"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch category"})
-		}
-		return
+	var req struct {
+		Spec struct {
+			DisplayName  string `json:"displayName"`
+			Slug         string `json:"slug"`
+			Description  string `json:"description"`
+			Cover        string `json:"cover"`
+			Template     string `json:"template"`
+			Priority     int    `json:"priority"`
+			ParentName   string `json:"parentName"`
+			HideFromList bool   `json:"hideFromList"`
+		} `json:"spec"`
 	}
 
-	var updateData models.Category
-	if err := c.ShouldBindJSON(&updateData); err != nil {
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Model(&category).Updates(updateData).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update category"})
+	cat.Spec.DisplayName = req.Spec.DisplayName
+	cat.Spec.Slug = req.Spec.Slug
+	cat.Spec.Description = req.Spec.Description
+	cat.Spec.Cover = req.Spec.Cover
+	cat.Spec.Template = req.Spec.Template
+	cat.Spec.Priority = req.Spec.Priority
+	cat.Spec.ParentName = req.Spec.ParentName
+	cat.Spec.HideFromList = req.Spec.HideFromList
+
+	if err := updateExtension(c.Request.Context(), cat); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusOK, category)
+	c.JSON(http.StatusOK, convertCategoryToHaloFormat(*cat))
 }
 
 func DeleteCategory(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := strconv.ParseUint(idStr, 10, 32)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid category ID"})
-		return
+	name := c.Param("id")
+	if name == "" {
+		name = c.Param("name")
 	}
 
-	if err := db.Delete(&models.Category{}, uint(id)).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete category"})
+	gvk := resource.GroupVersionKind{
+		Group:   content.CategoryGroup,
+		Version: content.CategoryVersion,
+		Kind:    content.CategoryKind,
+	}
+
+	if err := deleteExtension(c.Request.Context(), name, gvk); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
 	c.JSON(http.StatusNoContent, nil)
+}
+
+func convertCategoryToHaloFormat(cat content.Category) map[string]interface{} {
+	return map[string]interface{}{
+		"apiVersion": content.CategoryGroup + "/" + content.CategoryVersion,
+		"kind":       content.CategoryKind,
+		"metadata": map[string]interface{}{
+			"name":              cat.Metadata.Name,
+			"creationTimestamp": cat.Metadata.CreationTimestamp,
+			"labels":            cat.Metadata.Labels,
+		},
+		"spec": map[string]interface{}{
+			"displayName":  cat.Spec.DisplayName,
+			"slug":         cat.Spec.Slug,
+			"description":  cat.Spec.Description,
+			"cover":        cat.Spec.Cover,
+			"template":     cat.Spec.Template,
+			"priority":     cat.Spec.Priority,
+			"parentName":   cat.Spec.ParentName,
+			"hideFromList": cat.Spec.HideFromList,
+		},
+		"status": cat.Status,
+	}
 }

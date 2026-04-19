@@ -2,122 +2,154 @@ package handlers
 
 import (
 	"net/http"
-	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 
-	"openolah/internal/models"
+	"openolah/internal/extension/resource"
+	"openolah/internal/extension/security"
 )
 
-func parseIntQuery(c *gin.Context, key string, defaultVal int) int {
-	if val := c.Query(key); val != "" {
-		if intVal, err := strconv.Atoi(val); err == nil {
-			return intVal
-		}
-	}
-	return defaultVal
-}
-
 func ListRoles(c *gin.Context) {
-	var roles []models.Role
-	page := parseIntQuery(c, "page", 0)
-	size := parseIntQuery(c, "size", 0)
-
-	query := db.Model(&models.Role{})
-	if page > 0 && size > 0 {
-		offset := (page - 1) * size
-		query = query.Offset(offset).Limit(size)
+	opts := resource.ListOptions{
+		Page:     parseIntQuery(c, "page", 1),
+		PageSize: parseIntQuery(c, "size", 100),
 	}
 
-	if err := query.Find(&roles).Error; err != nil {
+	roles, err := listRoles(c.Request.Context(), opts)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	var total int64
-	db.Model(&models.Role{}).Count(&total)
+	items := make([]interface{}, len(roles))
+	for i, role := range roles {
+		items[i] = convertRoleToHaloFormat(role)
+	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"items": roles,
-		"total": total,
-		"page":  page,
-		"size":  size,
+		"items": items,
+		"total": len(roles),
+		"page":  opts.Page,
+		"size":  opts.PageSize,
 	})
 }
 
 func GetRole(c *gin.Context) {
 	name := c.Param("name")
 
-	var role models.Role
-	if err := db.Where("name = ?", name).First(&role).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "role not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	role, err := getRole(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "role not found"})
 		return
 	}
 
-	c.JSON(http.StatusOK, role)
+	c.JSON(http.StatusOK, convertRoleToHaloFormat(*role))
 }
 
 func CreateRole(c *gin.Context) {
-	var role models.Role
-	if err := c.ShouldBindJSON(&role); err != nil {
+	var req struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Metadata   struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+		Spec struct {
+			DisplayName string              `json:"displayName"`
+			Namespaced  bool                `json:"namespaced"`
+			Rules       []security.PolicyRule `json:"rules"`
+		} `json:"spec"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Create(&role).Error; err != nil {
+	name := req.Metadata.Name
+	if name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
+		return
+	}
+
+	spec := security.RoleSpec{
+		DisplayName: req.Spec.DisplayName,
+		Namespaced:  req.Spec.Namespaced,
+		Rules:       req.Spec.Rules,
+	}
+
+	role, err := createRole(c.Request.Context(), name, spec)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusCreated, role)
+	c.JSON(http.StatusCreated, convertRoleToHaloFormat(*role))
 }
 
 func UpdateRole(c *gin.Context) {
 	name := c.Param("name")
 
-	var role models.Role
-	if err := db.Where("name = ?", name).First(&role).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "role not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	role, err := getRole(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "role not found"})
 		return
 	}
 
-	var updateData map[string]interface{}
-	if err := c.ShouldBindJSON(&updateData); err != nil {
+	var req struct {
+		Spec struct {
+			DisplayName string              `json:"displayName"`
+			Namespaced  bool                `json:"namespaced"`
+			Rules       []security.PolicyRule `json:"rules"`
+		} `json:"spec"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Model(&role).Updates(updateData).Error; err != nil {
+	role.Spec.DisplayName = req.Spec.DisplayName
+	role.Spec.Namespaced = req.Spec.Namespaced
+	role.Spec.Rules = req.Spec.Rules
+
+	if err := updateExtension(c.Request.Context(), role); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	db.First(&role, name)
-	c.JSON(http.StatusOK, role)
+	c.JSON(http.StatusOK, convertRoleToHaloFormat(*role))
 }
 
 func DeleteRole(c *gin.Context) {
 	name := c.Param("name")
 
-	result := db.Delete(&models.Role{}, "name = ?", name)
-	if result.Error != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": result.Error.Error()})
-		return
+	gvk := resource.GroupVersionKind{
+		Group:   security.RoleGroup,
+		Version: security.RoleVersion,
+		Kind:    security.RoleKind,
 	}
 
-	if result.RowsAffected == 0 {
-		c.JSON(http.StatusNotFound, gin.H{"error": "role not found"})
+	if err := deleteExtension(c.Request.Context(), name, gvk); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "deleted"})
+}
+
+func convertRoleToHaloFormat(role security.Role) map[string]interface{} {
+	return map[string]interface{}{
+		"apiVersion": security.RoleGroup + "/" + security.RoleVersion,
+		"kind":       security.RoleKind,
+		"metadata": map[string]interface{}{
+			"name":              role.Metadata.Name,
+			"creationTimestamp": role.Metadata.CreationTimestamp,
+			"labels":            role.Metadata.Labels,
+		},
+		"spec": map[string]interface{}{
+			"displayName": role.Spec.DisplayName,
+			"namespaced":  role.Spec.Namespaced,
+			"rules":       role.Spec.Rules,
+		},
+	}
 }

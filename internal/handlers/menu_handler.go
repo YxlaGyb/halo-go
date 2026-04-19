@@ -2,207 +2,184 @@ package handlers
 
 import (
 	"net/http"
-	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 
-	"openolah/internal/models"
+	"openolah/internal/extension/core"
+	"openolah/internal/extension/resource"
 )
 
 func ListMenus(c *gin.Context) {
-	var menus []models.Menu
+	opts := resource.ListOptions{
+		Page:     parseIntQuery(c, "page", 1),
+		PageSize: parseIntQuery(c, "size", 100),
+	}
 
-	query := db.Model(&models.Menu{})
-
-	if err := query.Find(&menus).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch menus"})
+	menus, err := listMenus(c.Request.Context(), opts)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
+	items := make([]interface{}, len(menus))
+	for i, menu := range menus {
+		items[i] = convertMenuToHaloFormat(menu)
+	}
+
 	c.JSON(http.StatusOK, gin.H{
-		"items": menus,
+		"items": items,
 		"total": len(menus),
 	})
 }
 
 func CreateMenu(c *gin.Context) {
-	var menu models.Menu
+	var req struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Metadata   struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+		Spec struct {
+			DisplayName string         `json:"displayName"`
+			MenuItems   []core.MenuItem `json:"menuItems"`
+		} `json:"spec"`
+	}
 
-	if err := c.ShouldBindJSON(&menu); err != nil {
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Create(&menu).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create menu"})
+	name := req.Metadata.Name
+	if name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
 		return
 	}
 
-	c.JSON(http.StatusCreated, menu)
+	spec := core.MenuSpec{
+		DisplayName: req.Spec.DisplayName,
+		MenuItems:   req.Spec.MenuItems,
+	}
+
+	menu, err := createMenu(c.Request.Context(), name, spec)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusCreated, convertMenuToHaloFormat(*menu))
 }
 
 func GetMenu(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := strconv.ParseUint(idStr, 10, 32)
+	name := c.Param("id")
+	if name == "" {
+		name = c.Param("name")
+	}
+
+	menu, err := getMenu(c.Request.Context(), name)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid menu ID"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "menu not found"})
 		return
 	}
 
-	var menu models.Menu
-	if err := db.First(&menu, uint(id)).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Menu not found"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch menu"})
-		}
-		return
-	}
-
-	c.JSON(http.StatusOK, menu)
+	c.JSON(http.StatusOK, convertMenuToHaloFormat(*menu))
 }
 
 func UpdateMenu(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := strconv.ParseUint(idStr, 10, 32)
+	name := c.Param("id")
+	if name == "" {
+		name = c.Param("name")
+	}
+
+	menu, err := getMenu(c.Request.Context(), name)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid menu ID"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "menu not found"})
 		return
 	}
 
-	var menu models.Menu
-	if err := db.First(&menu, uint(id)).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Menu not found"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch menu"})
-		}
-		return
+	var req struct {
+		Spec struct {
+			DisplayName string         `json:"displayName"`
+			MenuItems   []core.MenuItem `json:"menuItems"`
+		} `json:"spec"`
 	}
 
-	var updateData models.Menu
-	if err := c.ShouldBindJSON(&updateData); err != nil {
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Model(&menu).Updates(updateData).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update menu"})
+	menu.Spec.DisplayName = req.Spec.DisplayName
+	menu.Spec.MenuItems = req.Spec.MenuItems
+
+	if err := updateExtension(c.Request.Context(), menu); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusOK, menu)
+	c.JSON(http.StatusOK, convertMenuToHaloFormat(*menu))
 }
 
 func DeleteMenu(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := strconv.ParseUint(idStr, 10, 32)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid menu ID"})
-		return
+	name := c.Param("id")
+	if name == "" {
+		name = c.Param("name")
 	}
 
-	tx := db.Begin()
-
-	if err := tx.Where("menu_id = ?", uint(id)).Delete(&models.MenuItem{}).Error; err != nil {
-		tx.Rollback()
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete menu items"})
-		return
+	gvk := resource.GroupVersionKind{
+		Group:   core.MenuGroup,
+		Version: core.MenuVersion,
+		Kind:    core.MenuKind,
 	}
 
-	if err := tx.Delete(&models.Menu{}, uint(id)).Error; err != nil {
-		tx.Rollback()
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete menu"})
+	if err := deleteExtension(c.Request.Context(), name, gvk); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-
-	tx.Commit()
 
 	c.JSON(http.StatusNoContent, nil)
 }
 
 func ListMenuItems(c *gin.Context) {
-	menuIDStr := c.Param("id")
-	menuID, err := strconv.ParseUint(menuIDStr, 10, 32)
+	name := c.Param("id")
+	if name == "" {
+		name = c.Param("name")
+	}
+
+	menu, err := getMenu(c.Request.Context(), name)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid menu ID"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "menu not found"})
 		return
 	}
-
-	var menu models.Menu
-	if err := db.First(&menu, uint(menuID)).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Menu not found"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch menu"})
-		}
-		return
-	}
-
-	var items []models.MenuItem
-	if err := db.Where("menu_id = ?", uint(menuID)).Order("priority ASC, id ASC").Find(&items).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch menu items"})
-		return
-	}
-
-	tree := buildMenuItemTree(items)
 
 	c.JSON(http.StatusOK, gin.H{
-		"items": tree,
-		"total": len(items),
+		"items": menu.Spec.MenuItems,
+		"total": len(menu.Spec.MenuItems),
 	})
 }
 
-func buildMenuItemTree(items []models.MenuItem) []models.MenuItem {
-	var roots []models.MenuItem
-	itemMap := make(map[uint]*models.MenuItem)
-
-	for i := range items {
-		itemMap[items[i].ID] = &items[i]
-	}
-
-	for i := range items {
-		if items[i].ParentID == nil {
-			roots = append(roots, items[i])
-		} else {
-			if parent, ok := itemMap[*items[i].ParentID]; ok {
-				parent.Children = append(parent.Children, items[i])
-			}
-		}
-	}
-
-	return roots
-}
-
 func CreateMenuItem(c *gin.Context) {
-	menuIDStr := c.Param("id")
-	menuID, err := strconv.ParseUint(menuIDStr, 10, 32)
+	name := c.Param("id")
+	if name == "" {
+		name = c.Param("name")
+	}
+
+	menu, err := getMenu(c.Request.Context(), name)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid menu ID"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "menu not found"})
 		return
 	}
 
-	var menu models.Menu
-	if err := db.First(&menu, uint(menuID)).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Menu not found"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch menu"})
-		}
-		return
-	}
-
-	var item models.MenuItem
+	var item core.MenuItem
 	if err := c.ShouldBindJSON(&item); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	item.MenuID = uint(menuID)
+	menu.Spec.MenuItems = append(menu.Spec.MenuItems, item)
 
-	if err := db.Create(&item).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create menu item"})
+	if err := updateExtension(c.Request.Context(), menu); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -210,94 +187,81 @@ func CreateMenuItem(c *gin.Context) {
 }
 
 func UpdateMenuItem(c *gin.Context) {
-	menuIDStr := c.Param("id")
-	menuID, err := strconv.ParseUint(menuIDStr, 10, 32)
+	name := c.Param("id")
+	if name == "" {
+		name = c.Param("name")
+	}
+
+	itemName := c.Param("itemId")
+
+	menu, err := getMenu(c.Request.Context(), name)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid menu ID"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "menu not found"})
 		return
 	}
 
-	itemIDStr := c.Param("itemId")
-	itemID, err := strconv.ParseUint(itemIDStr, 10, 32)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid menu item ID"})
-		return
-	}
-
-	var menu models.Menu
-	if err := db.First(&menu, uint(menuID)).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Menu not found"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch menu"})
-		}
-		return
-	}
-
-	var item models.MenuItem
-	if err := db.Where("id = ? AND menu_id = ?", uint(itemID), uint(menuID)).First(&item).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Menu item not found"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch menu item"})
-		}
-		return
-	}
-
-	var updateData models.MenuItem
+	var updateData core.MenuItem
 	if err := c.ShouldBindJSON(&updateData); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Model(&item).Updates(updateData).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update menu item"})
+	for i, item := range menu.Spec.MenuItems {
+		if item.Name == itemName {
+			menu.Spec.MenuItems[i] = updateData
+			break
+		}
+	}
+
+	if err := updateExtension(c.Request.Context(), menu); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusOK, item)
+	c.JSON(http.StatusOK, updateData)
 }
 
 func DeleteMenuItem(c *gin.Context) {
-	menuIDStr := c.Param("id")
-	menuID, err := strconv.ParseUint(menuIDStr, 10, 32)
+	name := c.Param("id")
+	if name == "" {
+		name = c.Param("name")
+	}
+
+	itemName := c.Param("itemId")
+
+	menu, err := getMenu(c.Request.Context(), name)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid menu ID"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "menu not found"})
 		return
 	}
 
-	itemIDStr := c.Param("itemId")
-	itemID, err := strconv.ParseUint(itemIDStr, 10, 32)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid menu item ID"})
-		return
-	}
-
-	var item models.MenuItem
-	if err := db.Where("id = ? AND menu_id = ?", uint(itemID), uint(menuID)).First(&item).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Menu item not found"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch menu item"})
+	for i, item := range menu.Spec.MenuItems {
+		if item.Name == itemName {
+			menu.Spec.MenuItems = append(menu.Spec.MenuItems[:i], menu.Spec.MenuItems[i+1:]...)
+			break
 		}
-		return
 	}
 
-	tx := db.Begin()
-
-	if err := tx.Where("parent_id = ?", uint(itemID)).Update("parent_id", nil).Error; err != nil {
-		tx.Rollback()
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update child items"})
+	if err := updateExtension(c.Request.Context(), menu); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-
-	if err := tx.Delete(&item).Error; err != nil {
-		tx.Rollback()
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete menu item"})
-		return
-	}
-
-	tx.Commit()
 
 	c.JSON(http.StatusNoContent, nil)
+}
+
+func convertMenuToHaloFormat(menu core.Menu) map[string]interface{} {
+	return map[string]interface{}{
+		"apiVersion": core.MenuGroup + "/" + core.MenuVersion,
+		"kind":       core.MenuKind,
+		"metadata": map[string]interface{}{
+			"name":              menu.Metadata.Name,
+			"creationTimestamp": menu.Metadata.CreationTimestamp,
+			"labels":            menu.Metadata.Labels,
+		},
+		"spec": map[string]interface{}{
+			"displayName": menu.Spec.DisplayName,
+			"menuItems":   menu.Spec.MenuItems,
+		},
+	}
 }

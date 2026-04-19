@@ -4,106 +4,130 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 
-	"openolah/internal/models"
+	"openolah/internal/extension/content"
+	"openolah/internal/extension/core"
+	"openolah/internal/extension/resource"
+	"openolah/internal/extension/security"
+	"openolah/internal/extension/settings"
 )
 
 func ListRoleBindings(c *gin.Context) {
-	var bindings []models.RoleBinding
-	page := parseIntQuery(c, "page", 0)
-	size := parseIntQuery(c, "size", 0)
-
-	query := db.Model(&models.RoleBinding{})
-	if page > 0 && size > 0 {
-		offset := (page - 1) * size
-		query = query.Offset(offset).Limit(size)
+	opts := resource.ListOptions{
+		Page:     parseIntQuery(c, "page", 1),
+		PageSize: parseIntQuery(c, "size", 100),
 	}
 
-	if err := query.Find(&bindings).Error; err != nil {
+	bindings, err := listRoleBindings(c.Request.Context(), opts)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	var total int64
-	db.Model(&models.RoleBinding{}).Count(&total)
+	items := make([]interface{}, len(bindings))
+	for i, b := range bindings {
+		items[i] = convertRoleBindingToHaloFormat(b)
+	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"items": bindings,
-		"total": total,
+		"items": items,
+		"total": len(bindings),
 	})
 }
 
 func GetRoleBinding(c *gin.Context) {
 	name := c.Param("name")
 
-	var binding models.RoleBinding
-	if err := db.Where("name = ?", name).First(&binding).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "rolebinding not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	binding, err := getRoleBinding(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "rolebinding not found"})
 		return
 	}
 
-	c.JSON(http.StatusOK, binding)
+	c.JSON(http.StatusOK, convertRoleBindingToHaloFormat(*binding))
 }
 
 func CreateRoleBinding(c *gin.Context) {
-	var binding models.RoleBinding
-	if err := c.ShouldBindJSON(&binding); err != nil {
+	var req struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Metadata   struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+		Spec struct {
+			RoleRef  security.RoleRef   `json:"roleRef"`
+			Subjects []security.Subject `json:"subjects"`
+		} `json:"spec"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Create(&binding).Error; err != nil {
+	name := req.Metadata.Name
+	if name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
+		return
+	}
+
+	spec := security.RoleBindingSpec{
+		RoleRef:  req.Spec.RoleRef,
+		Subjects: req.Spec.Subjects,
+	}
+
+	binding, err := createRoleBinding(c.Request.Context(), name, spec)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusCreated, binding)
+	c.JSON(http.StatusCreated, convertRoleBindingToHaloFormat(*binding))
 }
 
 func UpdateRoleBinding(c *gin.Context) {
 	name := c.Param("name")
 
-	var binding models.RoleBinding
-	if err := db.Where("name = ?", name).First(&binding).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "rolebinding not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	binding, err := getRoleBinding(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "rolebinding not found"})
 		return
 	}
 
-	var updateData map[string]interface{}
-	if err := c.ShouldBindJSON(&updateData); err != nil {
+	var req struct {
+		Spec struct {
+			RoleRef  security.RoleRef   `json:"roleRef"`
+			Subjects []security.Subject `json:"subjects"`
+		} `json:"spec"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Model(&binding).Updates(updateData).Error; err != nil {
+	binding.Spec.RoleRef = req.Spec.RoleRef
+	binding.Spec.Subjects = req.Spec.Subjects
+
+	if err := updateExtension(c.Request.Context(), binding); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	db.First(&binding, "name = ?", name)
-	c.JSON(http.StatusOK, binding)
+	c.JSON(http.StatusOK, convertRoleBindingToHaloFormat(*binding))
 }
 
 func DeleteRoleBinding(c *gin.Context) {
 	name := c.Param("name")
 
-	result := db.Delete(&models.RoleBinding{}, "name = ?", name)
-	if result.Error != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": result.Error.Error()})
-		return
+	gvk := resource.GroupVersionKind{
+		Group:   security.RoleBindingGroup,
+		Version: security.RoleBindingVersion,
+		Kind:    security.RoleBindingKind,
 	}
 
-	if result.RowsAffected == 0 {
-		c.JSON(http.StatusNotFound, gin.H{"error": "rolebinding not found"})
+	if err := deleteExtension(c.Request.Context(), name, gvk); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -111,100 +135,109 @@ func DeleteRoleBinding(c *gin.Context) {
 }
 
 func ListConfigMaps(c *gin.Context) {
-	var configMaps []models.ConfigMap
-	page := parseIntQuery(c, "page", 0)
-	size := parseIntQuery(c, "size", 0)
-
-	query := db.Model(&models.ConfigMap{})
-	if page > 0 && size > 0 {
-		offset := (page - 1) * size
-		query = query.Offset(offset).Limit(size)
+	opts := resource.ListOptions{
+		Page:     parseIntQuery(c, "page", 1),
+		PageSize: parseIntQuery(c, "size", 100),
 	}
 
-	if err := query.Find(&configMaps).Error; err != nil {
+	configMaps, err := listConfigMaps(c.Request.Context(), opts)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	var total int64
-	db.Model(&models.ConfigMap{}).Count(&total)
+	items := make([]interface{}, len(configMaps))
+	for i, cm := range configMaps {
+		items[i] = convertConfigMapToHaloFormat(cm)
+	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"items": configMaps,
-		"total": total,
+		"items": items,
+		"total": len(configMaps),
 	})
 }
 
 func GetConfigMap(c *gin.Context) {
 	name := c.Param("name")
 
-	var cm models.ConfigMap
-	if err := db.Where("name = ?", name).First(&cm).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "configmap not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	cm, err := getConfigMap(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "configmap not found"})
 		return
 	}
 
-	c.JSON(http.StatusOK, cm)
+	c.JSON(http.StatusOK, convertConfigMapToHaloFormat(*cm))
 }
 
 func CreateConfigMap(c *gin.Context) {
-	var cm models.ConfigMap
-	if err := c.ShouldBindJSON(&cm); err != nil {
+	var req struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Metadata   struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+		Data map[string]string `json:"data"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Create(&cm).Error; err != nil {
+	name := req.Metadata.Name
+	if name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
+		return
+	}
+
+	cm, err := createConfigMap(c.Request.Context(), name, req.Data)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusCreated, cm)
+	c.JSON(http.StatusCreated, convertConfigMapToHaloFormat(*cm))
 }
 
 func UpdateConfigMap(c *gin.Context) {
 	name := c.Param("name")
 
-	var cm models.ConfigMap
-	if err := db.Where("name = ?", name).First(&cm).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "configmap not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	cm, err := getConfigMap(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "configmap not found"})
 		return
 	}
 
-	var updateData map[string]interface{}
-	if err := c.ShouldBindJSON(&updateData); err != nil {
+	var req struct {
+		Data map[string]string `json:"data"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Model(&cm).Updates(updateData).Error; err != nil {
+	cm.Data = req.Data
+
+	if err := updateExtension(c.Request.Context(), cm); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	db.First(&cm, "name = ?", name)
-	c.JSON(http.StatusOK, cm)
+	c.JSON(http.StatusOK, convertConfigMapToHaloFormat(*cm))
 }
 
 func DeleteConfigMap(c *gin.Context) {
 	name := c.Param("name")
 
-	result := db.Delete(&models.ConfigMap{}, "name = ?", name)
-	if result.Error != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": result.Error.Error()})
-		return
+	gvk := resource.GroupVersionKind{
+		Group:   settings.ConfigMapGroup,
+		Version: settings.ConfigMapVersion,
+		Kind:    settings.ConfigMapKind,
 	}
 
-	if result.RowsAffected == 0 {
-		c.JSON(http.StatusNotFound, gin.H{"error": "configmap not found"})
+	if err := deleteExtension(c.Request.Context(), name, gvk); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -212,100 +245,112 @@ func DeleteConfigMap(c *gin.Context) {
 }
 
 func ListSecrets(c *gin.Context) {
-	var secrets []models.Secret
-	page := parseIntQuery(c, "page", 0)
-	size := parseIntQuery(c, "size", 0)
-
-	query := db.Model(&models.Secret{})
-	if page > 0 && size > 0 {
-		offset := (page - 1) * size
-		query = query.Offset(offset).Limit(size)
+	opts := resource.ListOptions{
+		Page:     parseIntQuery(c, "page", 1),
+		PageSize: parseIntQuery(c, "size", 100),
 	}
 
-	if err := query.Find(&secrets).Error; err != nil {
+	secrets, err := listSecrets(c.Request.Context(), opts)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	var total int64
-	db.Model(&models.Secret{}).Count(&total)
+	items := make([]interface{}, len(secrets))
+	for i, s := range secrets {
+		items[i] = convertSecretToHaloFormat(s)
+	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"items": secrets,
-		"total": total,
+		"items": items,
+		"total": len(secrets),
 	})
 }
 
 func GetSecret(c *gin.Context) {
 	name := c.Param("name")
 
-	var secret models.Secret
-	if err := db.Where("name = ?", name).First(&secret).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "secret not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	secret, err := getSecret(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "secret not found"})
 		return
 	}
 
-	c.JSON(http.StatusOK, secret)
+	c.JSON(http.StatusOK, convertSecretToHaloFormat(*secret))
 }
 
 func CreateSecret(c *gin.Context) {
-	var secret models.Secret
-	if err := c.ShouldBindJSON(&secret); err != nil {
+	var req struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Metadata   struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+		Data map[string]string `json:"data"`
+		Type string            `json:"type"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Create(&secret).Error; err != nil {
+	name := req.Metadata.Name
+	if name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
+		return
+	}
+
+	secret, err := createSecret(c.Request.Context(), name, req.Data, req.Type)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusCreated, secret)
+	c.JSON(http.StatusCreated, convertSecretToHaloFormat(*secret))
 }
 
 func UpdateSecret(c *gin.Context) {
 	name := c.Param("name")
 
-	var secret models.Secret
-	if err := db.Where("name = ?", name).First(&secret).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "secret not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	secret, err := getSecret(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "secret not found"})
 		return
 	}
 
-	var updateData map[string]interface{}
-	if err := c.ShouldBindJSON(&updateData); err != nil {
+	var req struct {
+		Data map[string]string `json:"data"`
+		Type string            `json:"type"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Model(&secret).Updates(updateData).Error; err != nil {
+	secret.Data = req.Data
+	secret.Type = req.Type
+
+	if err := updateExtension(c.Request.Context(), secret); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	db.First(&secret, "name = ?", name)
-	c.JSON(http.StatusOK, secret)
+	c.JSON(http.StatusOK, convertSecretToHaloFormat(*secret))
 }
 
 func DeleteSecret(c *gin.Context) {
 	name := c.Param("name")
 
-	result := db.Delete(&models.Secret{}, "name = ?", name)
-	if result.Error != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": result.Error.Error()})
-		return
+	gvk := resource.GroupVersionKind{
+		Group:   settings.SecretGroup,
+		Version: settings.SecretVersion,
+		Kind:    settings.SecretKind,
 	}
 
-	if result.RowsAffected == 0 {
-		c.JSON(http.StatusNotFound, gin.H{"error": "secret not found"})
+	if err := deleteExtension(c.Request.Context(), name, gvk); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -313,100 +358,109 @@ func DeleteSecret(c *gin.Context) {
 }
 
 func ListAnnotationSettings(c *gin.Context) {
-	var settings []models.AnnotationSetting
-	page := parseIntQuery(c, "page", 0)
-	size := parseIntQuery(c, "size", 0)
-
-	query := db.Model(&models.AnnotationSetting{})
-	if page > 0 && size > 0 {
-		offset := (page - 1) * size
-		query = query.Offset(offset).Limit(size)
+	opts := resource.ListOptions{
+		Page:     parseIntQuery(c, "page", 1),
+		PageSize: parseIntQuery(c, "size", 100),
 	}
 
-	if err := query.Find(&settings).Error; err != nil {
+	settingsList, err := listAnnotationSettings(c.Request.Context(), opts)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	var total int64
-	db.Model(&models.AnnotationSetting{}).Count(&total)
+	items := make([]interface{}, len(settingsList))
+	for i, s := range settingsList {
+		items[i] = convertAnnotationSettingToHaloFormat(s)
+	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"items": settings,
-		"total": total,
+		"items": items,
+		"total": len(settingsList),
 	})
 }
 
 func GetAnnotationSetting(c *gin.Context) {
 	name := c.Param("name")
 
-	var setting models.AnnotationSetting
-	if err := db.Where("name = ?", name).First(&setting).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "annotation setting not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	setting, err := getAnnotationSetting(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "annotation setting not found"})
 		return
 	}
 
-	c.JSON(http.StatusOK, setting)
+	c.JSON(http.StatusOK, convertAnnotationSettingToHaloFormat(*setting))
 }
 
 func CreateAnnotationSetting(c *gin.Context) {
-	var setting models.AnnotationSetting
-	if err := c.ShouldBindJSON(&setting); err != nil {
+	var req struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Metadata   struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+		Spec settings.AnnotationSettingSpec `json:"spec"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Create(&setting).Error; err != nil {
+	name := req.Metadata.Name
+	if name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
+		return
+	}
+
+	setting, err := createAnnotationSetting(c.Request.Context(), name, req.Spec)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusCreated, setting)
+	c.JSON(http.StatusCreated, convertAnnotationSettingToHaloFormat(*setting))
 }
 
 func UpdateAnnotationSetting(c *gin.Context) {
 	name := c.Param("name")
 
-	var setting models.AnnotationSetting
-	if err := db.Where("name = ?", name).First(&setting).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "annotation setting not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	setting, err := getAnnotationSetting(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "annotation setting not found"})
 		return
 	}
 
-	var updateData map[string]interface{}
-	if err := c.ShouldBindJSON(&updateData); err != nil {
+	var req struct {
+		Spec settings.AnnotationSettingSpec `json:"spec"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Model(&setting).Updates(updateData).Error; err != nil {
+	setting.Spec = req.Spec
+
+	if err := updateExtension(c.Request.Context(), setting); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	db.First(&setting, "name = ?", name)
-	c.JSON(http.StatusOK, setting)
+	c.JSON(http.StatusOK, convertAnnotationSettingToHaloFormat(*setting))
 }
 
 func DeleteAnnotationSetting(c *gin.Context) {
 	name := c.Param("name")
 
-	result := db.Delete(&models.AnnotationSetting{}, "name = ?", name)
-	if result.Error != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": result.Error.Error()})
-		return
+	gvk := resource.GroupVersionKind{
+		Group:   settings.AnnotationSettingGroup,
+		Version: settings.AnnotationSettingVersion,
+		Kind:    settings.AnnotationSettingKind,
 	}
 
-	if result.RowsAffected == 0 {
-		c.JSON(http.StatusNotFound, gin.H{"error": "annotation setting not found"})
+	if err := deleteExtension(c.Request.Context(), name, gvk); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -414,103 +468,109 @@ func DeleteAnnotationSetting(c *gin.Context) {
 }
 
 func ListCounters(c *gin.Context) {
-	var counters []models.Counter
-	page := parseIntQuery(c, "page", 0)
-	size := parseIntQuery(c, "size", 0)
-
-	query := db.Model(&models.Counter{})
-	if page > 0 && size > 0 {
-		offset := (page - 1) * size
-		query = query.Offset(offset).Limit(size)
+	opts := resource.ListOptions{
+		Page:     parseIntQuery(c, "page", 1),
+		PageSize: parseIntQuery(c, "size", 100),
 	}
 
-	if err := query.Find(&counters).Error; err != nil {
+	counters, err := listCounters(c.Request.Context(), opts)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	var total int64
-	db.Model(&models.Counter{}).Count(&total)
+	items := make([]interface{}, len(counters))
+	for i, counter := range counters {
+		items[i] = convertCounterToHaloFormat(counter)
+	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"items": counters,
-		"total": total,
+		"items": items,
+		"total": len(counters),
 	})
 }
 
 func GetCounter(c *gin.Context) {
-	kind := c.Query("kind")
 	name := c.Query("name")
 
-	var counter models.Counter
-	if err := db.Where("kind = ? AND name = ?", kind, name).First(&counter).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "counter not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	counter, err := getCounter(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "counter not found"})
 		return
 	}
 
-	c.JSON(http.StatusOK, counter)
+	c.JSON(http.StatusOK, convertCounterToHaloFormat(*counter))
 }
 
 func CreateCounter(c *gin.Context) {
-	var counter models.Counter
-	if err := c.ShouldBindJSON(&counter); err != nil {
+	var req struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Metadata   struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+		Spec core.CounterSpec `json:"spec"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Create(&counter).Error; err != nil {
+	name := req.Metadata.Name
+	if name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
+		return
+	}
+
+	counter, err := createCounter(c.Request.Context(), name, req.Spec)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusCreated, counter)
+	c.JSON(http.StatusCreated, convertCounterToHaloFormat(*counter))
 }
 
 func UpdateCounter(c *gin.Context) {
-	kind := c.Query("kind")
 	name := c.Query("name")
 
-	var counter models.Counter
-	if err := db.Where("kind = ? AND name = ?", kind, name).First(&counter).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "counter not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	counter, err := getCounter(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "counter not found"})
 		return
 	}
 
-	var updateData map[string]interface{}
-	if err := c.ShouldBindJSON(&updateData); err != nil {
+	var req struct {
+		Spec core.CounterSpec `json:"spec"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Model(&counter).Updates(updateData).Error; err != nil {
+	counter.Spec = req.Spec
+
+	if err := updateExtension(c.Request.Context(), counter); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	db.First(&counter, "kind = ? AND name = ?", kind, name)
-	c.JSON(http.StatusOK, counter)
+	c.JSON(http.StatusOK, convertCounterToHaloFormat(*counter))
 }
 
 func DeleteCounter(c *gin.Context) {
-	kind := c.Query("kind")
 	name := c.Query("name")
 
-	result := db.Delete(&models.Counter{}, "kind = ? AND name = ?", kind, name)
-	if result.Error != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": result.Error.Error()})
-		return
+	gvk := resource.GroupVersionKind{
+		Group:   core.CounterGroup,
+		Version: core.CounterVersion,
+		Kind:    core.CounterKind,
 	}
 
-	if result.RowsAffected == 0 {
-		c.JSON(http.StatusNotFound, gin.H{"error": "counter not found"})
+	if err := deleteExtension(c.Request.Context(), name, gvk); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -518,100 +578,109 @@ func DeleteCounter(c *gin.Context) {
 }
 
 func ListAuthProviders(c *gin.Context) {
-	var providers []models.AuthProvider
-	page := parseIntQuery(c, "page", 0)
-	size := parseIntQuery(c, "size", 0)
-
-	query := db.Model(&models.AuthProvider{})
-	if page > 0 && size > 0 {
-		offset := (page - 1) * size
-		query = query.Offset(offset).Limit(size)
+	opts := resource.ListOptions{
+		Page:     parseIntQuery(c, "page", 1),
+		PageSize: parseIntQuery(c, "size", 100),
 	}
 
-	if err := query.Find(&providers).Error; err != nil {
+	providers, err := listAuthProviders(c.Request.Context(), opts)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	var total int64
-	db.Model(&models.AuthProvider{}).Count(&total)
+	items := make([]interface{}, len(providers))
+	for i, p := range providers {
+		items[i] = convertAuthProviderToHaloFormat(p)
+	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"items": providers,
-		"total": total,
+		"items": items,
+		"total": len(providers),
 	})
 }
 
 func GetAuthProvider(c *gin.Context) {
 	name := c.Param("name")
 
-	var provider models.AuthProvider
-	if err := db.Where("name = ?", name).First(&provider).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "auth provider not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	provider, err := getAuthProvider(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "auth provider not found"})
 		return
 	}
 
-	c.JSON(http.StatusOK, provider)
+	c.JSON(http.StatusOK, convertAuthProviderToHaloFormat(*provider))
 }
 
 func CreateAuthProvider(c *gin.Context) {
-	var provider models.AuthProvider
-	if err := c.ShouldBindJSON(&provider); err != nil {
+	var req struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Metadata   struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+		Spec core.AuthProviderSpec `json:"spec"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Create(&provider).Error; err != nil {
+	name := req.Metadata.Name
+	if name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
+		return
+	}
+
+	provider, err := createAuthProvider(c.Request.Context(), name, req.Spec)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusCreated, provider)
+	c.JSON(http.StatusCreated, convertAuthProviderToHaloFormat(*provider))
 }
 
 func UpdateAuthProvider(c *gin.Context) {
 	name := c.Param("name")
 
-	var provider models.AuthProvider
-	if err := db.Where("name = ?", name).First(&provider).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "auth provider not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	provider, err := getAuthProvider(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "auth provider not found"})
 		return
 	}
 
-	var updateData map[string]interface{}
-	if err := c.ShouldBindJSON(&updateData); err != nil {
+	var req struct {
+		Spec core.AuthProviderSpec `json:"spec"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Model(&provider).Updates(updateData).Error; err != nil {
+	provider.Spec = req.Spec
+
+	if err := updateExtension(c.Request.Context(), provider); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	db.First(&provider, "name = ?", name)
-	c.JSON(http.StatusOK, provider)
+	c.JSON(http.StatusOK, convertAuthProviderToHaloFormat(*provider))
 }
 
 func DeleteAuthProvider(c *gin.Context) {
 	name := c.Param("name")
 
-	result := db.Delete(&models.AuthProvider{}, "name = ?", name)
-	if result.Error != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": result.Error.Error()})
-		return
+	gvk := resource.GroupVersionKind{
+		Group:   core.AuthProviderGroup,
+		Version: core.AuthProviderVersion,
+		Kind:    core.AuthProviderKind,
 	}
 
-	if result.RowsAffected == 0 {
-		c.JSON(http.StatusNotFound, gin.H{"error": "auth provider not found"})
+	if err := deleteExtension(c.Request.Context(), name, gvk); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -621,13 +690,15 @@ func DeleteAuthProvider(c *gin.Context) {
 func EnableAuthProvider(c *gin.Context) {
 	name := c.Param("name")
 
-	var provider models.AuthProvider
-	if err := db.Where("name = ?", name).First(&provider).Error; err != nil {
+	provider, err := getAuthProvider(c.Request.Context(), name)
+	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "auth provider not found"})
 		return
 	}
 
-	if err := db.Model(&provider).Update("enabled", true).Error; err != nil {
+	provider.Spec.Enabled = true
+
+	if err := updateExtension(c.Request.Context(), provider); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -638,13 +709,15 @@ func EnableAuthProvider(c *gin.Context) {
 func DisableAuthProvider(c *gin.Context) {
 	name := c.Param("name")
 
-	var provider models.AuthProvider
-	if err := db.Where("name = ?", name).First(&provider).Error; err != nil {
+	provider, err := getAuthProvider(c.Request.Context(), name)
+	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "auth provider not found"})
 		return
 	}
 
-	if err := db.Model(&provider).Update("enabled", false).Error; err != nil {
+	provider.Spec.Enabled = false
+
+	if err := updateExtension(c.Request.Context(), provider); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -653,107 +726,109 @@ func DisableAuthProvider(c *gin.Context) {
 }
 
 func ListComments(c *gin.Context) {
-	var comments []models.Comment
-	page := parseIntQuery(c, "page", 0)
-	size := parseIntQuery(c, "size", 0)
-
-	query := db.Model(&models.Comment{})
-	if postID := c.Query("post_id"); postID != "" {
-		query = query.Where("post_id = ?", postID)
-	}
-	if status := c.Query("status"); status != "" {
-		query = query.Where("status = ?", status)
+	opts := resource.ListOptions{
+		Page:     parseIntQuery(c, "page", 1),
+		PageSize: parseIntQuery(c, "size", 100),
 	}
 
-	if page > 0 && size > 0 {
-		offset := (page - 1) * size
-		query = query.Offset(offset).Limit(size)
-	}
-
-	if err := query.Order("created_at DESC").Find(&comments).Error; err != nil {
+	comments, err := listComments(c.Request.Context(), opts)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	var total int64
-	db.Model(&models.Comment{}).Count(&total)
+	items := make([]interface{}, len(comments))
+	for i, comment := range comments {
+		items[i] = convertCommentToHaloFormat(comment)
+	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"items": comments,
-		"total": total,
+		"items": items,
+		"total": len(comments),
 	})
 }
 
 func GetComment(c *gin.Context) {
-	id := c.Param("name")
+	name := c.Param("name")
 
-	var comment models.Comment
-	if err := db.First(&comment, id).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "comment not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	comment, err := getComment(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "comment not found"})
 		return
 	}
 
-	c.JSON(http.StatusOK, comment)
+	c.JSON(http.StatusOK, convertCommentToHaloFormat(*comment))
 }
 
 func CreateComment(c *gin.Context) {
-	var comment models.Comment
-	if err := c.ShouldBindJSON(&comment); err != nil {
+	var req struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Metadata   struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+		Spec content.CommentSpec `json:"spec"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Create(&comment).Error; err != nil {
+	name := req.Metadata.Name
+	if name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
+		return
+	}
+
+	comment, err := createComment(c.Request.Context(), name, req.Spec)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusCreated, comment)
+	c.JSON(http.StatusCreated, convertCommentToHaloFormat(*comment))
 }
 
 func UpdateComment(c *gin.Context) {
-	id := c.Param("name")
+	name := c.Param("name")
 
-	var comment models.Comment
-	if err := db.First(&comment, id).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "comment not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	comment, err := getComment(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "comment not found"})
 		return
 	}
 
-	var updateData map[string]interface{}
-	if err := c.ShouldBindJSON(&updateData); err != nil {
+	var req struct {
+		Spec content.CommentSpec `json:"spec"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := db.Model(&comment).Updates(updateData).Error; err != nil {
+	comment.Spec = req.Spec
+
+	if err := updateExtension(c.Request.Context(), comment); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	db.First(&comment, id)
-	c.JSON(http.StatusOK, comment)
+	c.JSON(http.StatusOK, convertCommentToHaloFormat(*comment))
 }
 
 func DeleteComment(c *gin.Context) {
-	id := c.Param("name")
+	name := c.Param("name")
 
-	result := db.Delete(&models.Comment{}, id)
-	if result.Error != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": result.Error.Error()})
-		return
+	gvk := resource.GroupVersionKind{
+		Group:   content.CommentGroup,
+		Version: content.CommentVersion,
+		Kind:    content.CommentKind,
 	}
 
-	if result.RowsAffected == 0 {
-		c.JSON(http.StatusNotFound, gin.H{"error": "comment not found"})
+	if err := deleteExtension(c.Request.Context(), name, gvk); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -763,25 +838,135 @@ func DeleteComment(c *gin.Context) {
 func CreateReply(c *gin.Context) {
 	commentName := c.Param("name")
 
-	var parentComment models.Comment
-	if err := db.Where("id = ?", commentName).First(&parentComment).Error; err != nil {
+	parentComment, err := getComment(c.Request.Context(), commentName)
+	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "comment not found"})
 		return
 	}
 
-	var reply models.Comment
-	if err := c.ShouldBindJSON(&reply); err != nil {
+	var req struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Metadata   struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+		Spec content.CommentSpec `json:"spec"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	reply.PostID = parentComment.PostID
-	reply.ParentID = &parentComment.ID
+	name := req.Metadata.Name
+	if name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
+		return
+	}
 
-	if err := db.Create(&reply).Error; err != nil {
+	req.Spec.SubjectRef = parentComment.Spec.SubjectRef
+
+	comment, err := createComment(c.Request.Context(), name, req.Spec)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusCreated, reply)
+	c.JSON(http.StatusCreated, convertCommentToHaloFormat(*comment))
+}
+
+func convertRoleBindingToHaloFormat(binding security.RoleBinding) map[string]interface{} {
+	return map[string]interface{}{
+		"apiVersion": security.RoleBindingGroup + "/" + security.RoleBindingVersion,
+		"kind":       security.RoleBindingKind,
+		"metadata": map[string]interface{}{
+			"name":              binding.Metadata.Name,
+			"creationTimestamp": binding.Metadata.CreationTimestamp,
+			"labels":            binding.Metadata.Labels,
+		},
+		"spec": map[string]interface{}{
+			"roleRef":  binding.Spec.RoleRef,
+			"subjects": binding.Spec.Subjects,
+		},
+	}
+}
+
+func convertConfigMapToHaloFormat(cm settings.ConfigMap) map[string]interface{} {
+	return map[string]interface{}{
+		"apiVersion": settings.ConfigMapGroup + "/" + settings.ConfigMapVersion,
+		"kind":       settings.ConfigMapKind,
+		"metadata": map[string]interface{}{
+			"name":              cm.Metadata.Name,
+			"creationTimestamp": cm.Metadata.CreationTimestamp,
+			"labels":            cm.Metadata.Labels,
+		},
+		"data": cm.Data,
+	}
+}
+
+func convertSecretToHaloFormat(secret settings.Secret) map[string]interface{} {
+	return map[string]interface{}{
+		"apiVersion": settings.SecretGroup + "/" + settings.SecretVersion,
+		"kind":       settings.SecretKind,
+		"metadata": map[string]interface{}{
+			"name":              secret.Metadata.Name,
+			"creationTimestamp": secret.Metadata.CreationTimestamp,
+			"labels":            secret.Metadata.Labels,
+		},
+		"data": secret.Data,
+		"type": secret.Type,
+	}
+}
+
+func convertAnnotationSettingToHaloFormat(setting settings.AnnotationSetting) map[string]interface{} {
+	return map[string]interface{}{
+		"apiVersion": settings.AnnotationSettingGroup + "/" + settings.AnnotationSettingVersion,
+		"kind":       settings.AnnotationSettingKind,
+		"metadata": map[string]interface{}{
+			"name":              setting.Metadata.Name,
+			"creationTimestamp": setting.Metadata.CreationTimestamp,
+			"labels":            setting.Metadata.Labels,
+		},
+		"spec": setting.Spec,
+	}
+}
+
+func convertCounterToHaloFormat(counter core.Counter) map[string]interface{} {
+	return map[string]interface{}{
+		"apiVersion": core.CounterGroup + "/" + core.CounterVersion,
+		"kind":       core.CounterKind,
+		"metadata": map[string]interface{}{
+			"name":              counter.Metadata.Name,
+			"creationTimestamp": counter.Metadata.CreationTimestamp,
+			"labels":            counter.Metadata.Labels,
+		},
+		"spec": counter.Spec,
+	}
+}
+
+func convertAuthProviderToHaloFormat(provider core.AuthProvider) map[string]interface{} {
+	return map[string]interface{}{
+		"apiVersion": core.AuthProviderGroup + "/" + core.AuthProviderVersion,
+		"kind":       core.AuthProviderKind,
+		"metadata": map[string]interface{}{
+			"name":              provider.Metadata.Name,
+			"creationTimestamp": provider.Metadata.CreationTimestamp,
+			"labels":            provider.Metadata.Labels,
+		},
+		"spec": provider.Spec,
+	}
+}
+
+func convertCommentToHaloFormat(comment content.Comment) map[string]interface{} {
+	return map[string]interface{}{
+		"apiVersion": content.CommentGroup + "/" + content.CommentVersion,
+		"kind":       content.CommentKind,
+		"metadata": map[string]interface{}{
+			"name":              comment.Metadata.Name,
+			"creationTimestamp": comment.Metadata.CreationTimestamp,
+			"labels":            comment.Metadata.Labels,
+		},
+		"spec":   comment.Spec,
+		"status": comment.Status,
+	}
 }
