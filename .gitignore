@@ -1,0 +1,12 @@
+# test & build
+data/
+bin/
+
+# node
+build/
+node_modules/
+ui/
+
+# vscode
+.trae/
+*.code-workspace

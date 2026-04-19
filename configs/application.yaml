@@ -1,0 +1,21 @@
+server:
+  port: 8090
+  mode: debug
+
+spring:
+  datasource:
+    url: ""
+    driver-class-name: sqlite
+  redis:
+    host: 127.0.0.1
+    port: 6379
+
+logging:
+  level:
+    root: info
+  file:
+    name: data/logs/openolah.log
+
+debug:
+  enabled: true
+  errors_only: true

@@ -1,0 +1,1143 @@
+<!doctype html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8" />
+    <meta content="IE=edge" http-equiv="X-UA-Compatible" />
+    <meta content="webkit" name="renderer" />
+    <meta content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" name="viewport" />
+    <meta content="noindex,nofollow" name="robots" />
+    <title data-i18n="title">系统初始化 - OpenOlah</title>
+    <link rel="preload" href="/images/wordmark.svg" as="image" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles/main.css" />
+    <style>
+        .setup-page-wrapper {
+            max-width: 50em;
+        }
+        
+        .setup-steps {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 2em;
+            padding: 0 1em;
+        }
+        
+        .setup-step {
+            flex: 1;
+            text-align: center;
+            position: relative;
+        }
+        
+        .setup-step:not(:last-child)::after {
+            content: '';
+            position: absolute;
+            top: 15px;
+            right: -50%;
+            width: 100%;
+            height: 2px;
+            background: #e0e0e0;
+            z-index: 0;
+        }
+        
+        .setup-step.active:not(:last-child)::after {
+            background: #4a90e2;
+        }
+        
+        .step-number {
+            width: 32px;
+            height: 32px;
+            border-radius: 50%;
+            background: #e0e0e0;
+            color: #999;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            position: relative;
+            z-index: 1;
+            transition: all 0.3s;
+        }
+        
+        .setup-step.active .step-number {
+            background: #4a90e2;
+            color: white;
+        }
+        
+        .setup-step.completed .step-number {
+            background: #52c41a;
+            color: white;
+        }
+        
+        .step-label {
+            margin-top: 0.5em;
+            font-size: 0.9em;
+            color: #999;
+        }
+        
+        .setup-step.active .step-label {
+            color: #4a90e2;
+            font-weight: bold;
+        }
+        
+        .setup-step.completed .step-label {
+            color: #52c41a;
+        }
+        
+        .step-content {
+            display: none;
+        }
+        
+        .step-content.active {
+            display: block;
+        }
+        
+        .form-section {
+            margin-bottom: 1.5em;
+            padding-bottom: 1.5em;
+            border-bottom: 1px solid #f0f0f0;
+        }
+        
+        .form-section:last-child {
+            border-bottom: none;
+        }
+        
+        .form-section-title {
+            font-size: 1.1em;
+            font-weight: bold;
+            margin-bottom: 1em;
+            color: #333;
+        }
+        
+        .btn-group {
+            display: flex;
+            gap: 1em;
+            margin-top: 1.5em;
+        }
+        
+        .btn-secondary {
+            background: #f5f5f5;
+            color: #666;
+        }
+        
+        .btn-secondary:hover {
+            background: #e0e0e0;
+        }
+        
+        .database-type-selector {
+            display: flex;
+            gap: 1em;
+            margin-bottom: 1em;
+        }
+        
+        .database-type-option {
+            flex: 1;
+            padding: 1em;
+            border: 2px solid #e0e0e0;
+            border-radius: 8px;
+            cursor: pointer;
+            text-align: center;
+            transition: all 0.3s;
+        }
+        
+        .database-type-option:hover {
+            border-color: #4a90e2;
+        }
+        
+        .database-type-option.selected {
+            border-color: #4a90e2;
+            background: #f0f7ff;
+        }
+        
+        .database-type-option input {
+            display: none;
+        }
+        
+        .database-type-icon {
+            font-size: 2em;
+            margin-bottom: 0.5em;
+        }
+        
+        .database-type-name {
+            font-weight: bold;
+        }
+        
+        .test-connection-btn {
+            margin-top: 1em;
+        }
+        
+        .connection-status {
+            margin-top: 1em;
+            padding: 0.5em 1em;
+            border-radius: 4px;
+            display: none;
+        }
+        
+        .connection-status.success {
+            background: #f6ffed;
+            border: 1px solid #b7eb8f;
+            color: #52c41a;
+            display: block;
+        }
+        
+        .connection-status.error {
+            background: #fff2f0;
+            border: 1px solid #ffccc7;
+            color: #ff4d4f;
+            display: block;
+        }
+        
+        .loading-spinner {
+            display: inline-block;
+            width: 16px;
+            height: 16px;
+            border: 2px solid #f3f3f3;
+            border-top: 2px solid #4a90e2;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin-right: 0.5em;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="gateway-page">
+    <div class="gateway-wrapper setup-page-wrapper">
+        <div class="halo-logo">
+            <img src="/images/wordmark.svg" alt="Halo" />
+        </div>
+
+        <div class="halo-form-wrapper">
+            <h1 class="form-title" data-i18n="title">系统初始化</h1>
+            
+            <div class="setup-steps">
+                <div class="setup-step active" data-step="1">
+                    <div class="step-number">1</div>
+                    <div class="step-label" data-i18n="steps.database">数据库配置</div>
+                </div>
+                <div class="setup-step" data-step="2">
+                    <div class="step-number">2</div>
+                    <div class="step-label" data-i18n="steps.site">站点信息</div>
+                </div>
+                <div class="setup-step" data-step="3">
+                    <div class="step-number">3</div>
+                    <div class="step-label" data-i18n="steps.admin">管理员账户</div>
+                </div>
+                <div class="setup-step" data-step="4">
+                    <div class="step-number">4</div>
+                    <div class="step-label" data-i18n="steps.complete">完成安装</div>
+                </div>
+            </div>
+            
+            <div class="alert alert-warning" role="alert" id="h2-warning">
+                <strong data-i18n="form.messages.h2.title">提示</strong>
+                <br />
+                <span data-i18n="form.messages.h2.content">首次使用请填写以下信息完成系统初始化。</span>
+            </div>
+
+            <div class="alert alert-error" role="alert" id="error-alert" style="display: none;">
+                <strong id="error-message"></strong>
+            </div>
+
+            <form id="setup-form" class="halo-form" method="post">
+                <!-- Step 1: Database Configuration -->
+                <div class="step-content active" data-step="1">
+                    <div class="form-section">
+                        <div class="form-section-title" data-i18n="database.title">数据库配置</div>
+                        
+                        <div class="database-type-selector">
+                            <label class="database-type-option selected">
+                                <input type="radio" name="dbType" value="sqlite" checked />
+                                <div class="database-type-icon">📁</div>
+                                <div class="database-type-name" data-i18n="database.type.sqlite">SQLite</div>
+                            </label>
+                            <label class="database-type-option">
+                                <input type="radio" name="dbType" value="mysql" />
+                                <div class="database-type-icon">🐬</div>
+                                <div class="database-type-name" data-i18n="database.type.mysql">MySQL</div>
+                            </label>
+                            <label class="database-type-option">
+                                <input type="radio" name="dbType" value="postgresql" />
+                                <div class="database-type-icon">🐘</div>
+                                <div class="database-type-name" data-i18n="database.type.postgresql">PostgreSQL</div>
+                            </label>
+                        </div>
+
+                        <div id="sqlite-config">
+                            <div class="form-item">
+                                <label for="dbPath" data-i18n="database.path.label">数据库文件路径</label>
+                                <div class="form-input">
+                                    <input
+                                        name="dbPath"
+                                        id="dbPath"
+                                        type="text"
+                                        value="./data/openolah.db"
+                                        autocomplete="off"
+                                        spellcheck="false"
+                                    />
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="mysql-config" style="display: none;">
+                            <div class="form-item">
+                                <label for="dbHost" data-i18n="database.host.label">主机地址</label>
+                                <div class="form-input">
+                                    <input
+                                        name="dbHost"
+                                        id="dbHost"
+                                        type="text"
+                                        value="localhost"
+                                        autocomplete="off"
+                                    />
+                                </div>
+                            </div>
+                            <div class="form-item">
+                                <label for="dbPort" data-i18n="database.port.label">端口</label>
+                                <div class="form-input">
+                                    <input
+                                        name="dbPort"
+                                        id="dbPort"
+                                        type="number"
+                                        value="3306"
+                                        autocomplete="off"
+                                    />
+                                </div>
+                            </div>
+                            <div class="form-item">
+                                <label for="dbUsername" data-i18n="database.username.label">用户名</label>
+                                <div class="form-input">
+                                    <input
+                                        name="dbUsername"
+                                        id="dbUsername"
+                                        type="text"
+                                        autocomplete="off"
+                                    />
+                                </div>
+                            </div>
+                            <div class="form-item">
+                                <label for="dbPassword" data-i18n="database.password.label">密码</label>
+                                <div class="form-input">
+                                    <input
+                                        name="dbPassword"
+                                        id="dbPassword"
+                                        type="password"
+                                        autocomplete="off"
+                                    />
+                                </div>
+                            </div>
+                            <div class="form-item">
+                                <label for="dbName" data-i18n="database.name.label">数据库名</label>
+                                <div class="form-input">
+                                    <input
+                                        name="dbName"
+                                        id="dbName"
+                                        type="text"
+                                        autocomplete="off"
+                                    />
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="postgresql-config" style="display: none;">
+                            <div class="form-item">
+                                <label for="pgHost" data-i18n="database.host.label">主机地址</label>
+                                <div class="form-input">
+                                    <input
+                                        name="pgHost"
+                                        id="pgHost"
+                                        type="text"
+                                        value="localhost"
+                                        autocomplete="off"
+                                    />
+                                </div>
+                            </div>
+                            <div class="form-item">
+                                <label for="pgPort" data-i18n="database.port.label">端口</label>
+                                <div class="form-input">
+                                    <input
+                                        name="pgPort"
+                                        id="pgPort"
+                                        type="number"
+                                        value="5432"
+                                        autocomplete="off"
+                                    />
+                                </div>
+                            </div>
+                            <div class="form-item">
+                                <label for="pgUsername" data-i18n="database.username.label">用户名</label>
+                                <div class="form-input">
+                                    <input
+                                        name="pgUsername"
+                                        id="pgUsername"
+                                        type="text"
+                                        autocomplete="off"
+                                    />
+                                </div>
+                            </div>
+                            <div class="form-item">
+                                <label for="pgPassword" data-i18n="database.password.label">密码</label>
+                                <div class="form-input">
+                                    <input
+                                        name="pgPassword"
+                                        id="pgPassword"
+                                        type="password"
+                                        autocomplete="off"
+                                    />
+                                </div>
+                            </div>
+                            <div class="form-item">
+                                <label for="pgDatabase" data-i18n="database.name.label">数据库名</label>
+                                <div class="form-input">
+                                    <input
+                                        name="pgDatabase"
+                                        id="pgDatabase"
+                                        type="text"
+                                        autocomplete="off"
+                                    />
+                                </div>
+                            </div>
+                            <div class="form-item">
+                                <label for="pgSSLMode" data-i18n="database.sslmode.label">SSL模式</label>
+                                <div class="form-input">
+                                    <select name="pgSSLMode" id="pgSSLMode">
+                                        <option value="disable" data-i18n="database.sslmode.disable">禁用</option>
+                                        <option value="require" data-i18n="database.sslmode.require">要求</option>
+                                        <option value="verify-ca" data-i18n="database.sslmode.verify-ca">验证CA</option>
+                                        <option value="verify-full" data-i18n="database.sslmode.verify-full">完全验证</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+
+                        <button type="button" class="test-connection-btn" id="test-connection-btn" data-i18n="database.testConnection">
+                            测试连接
+                        </button>
+                        <div class="connection-status" id="connection-status"></div>
+                    </div>
+
+                    <div class="btn-group">
+                        <button type="button" id="next-step-1" data-i18n="buttons.next">下一步</button>
+                    </div>
+                </div>
+
+                <!-- Step 2: Site Configuration -->
+                <div class="step-content" data-step="2">
+                    <div class="form-section">
+                        <div class="form-section-title" data-i18n="site.title">站点信息</div>
+                        
+                        <div class="form-item">
+                            <label for="language" data-i18n="form.language.label">语言</label>
+                            <div class="form-input">
+                                <select name="language" id="language">
+                                    <option value="en" data-i18n="form.language.en">English</option>
+                                    <option value="es" data-i18n="form.language.es">Español</option>
+                                    <option value="zh-CN" selected data-i18n="form.language.zh-CN">简体中文</option>
+                                    <option value="zh-TW" data-i18n="form.language.zh-TW">繁體中文</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="form-item">
+                            <label for="externalUrl" data-i18n="form.externalUrl.label">外部访问地址</label>
+                            <div class="form-input">
+                                <input
+                                    name="externalUrl"
+                                    id="externalUrl"
+                                    type="url"
+                                    autocomplete="off"
+                                    spellcheck="false"
+                                    autocapitalize="off"
+                                    required
+                                />
+                            </div>
+                        </div>
+
+                        <div class="form-item">
+                            <label for="siteTitle" data-i18n="form.siteTitle.label">站点标题</label>
+                            <div class="form-input">
+                                <input
+                                    name="siteTitle"
+                                    id="siteTitle"
+                                    type="text"
+                                    autocomplete="off"
+                                    spellcheck="false"
+                                    autocorrect="off"
+                                    autocapitalize="off"
+                                    maxlength="80"
+                                    required
+                                    autofocus
+                                />
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="btn-group">
+                        <button type="button" class="btn-secondary" id="prev-step-2" data-i18n="buttons.previous">上一步</button>
+                        <button type="button" id="next-step-2" data-i18n="buttons.next">下一步</button>
+                    </div>
+                </div>
+
+                <!-- Step 3: Admin Configuration -->
+                <div class="step-content" data-step="3">
+                    <div class="form-section">
+                        <div class="form-section-title" data-i18n="admin.title">管理员账户</div>
+                        
+                        <div class="form-item">
+                            <label for="username" data-i18n="form.username.label">用户名</label>
+                            <div class="form-input">
+                                <input
+                                    name="username"
+                                    id="username"
+                                    type="text"
+                                    autocomplete="off"
+                                    spellcheck="false"
+                                    autocorrect="off"
+                                    autocapitalize="off"
+                                    maxlength="63"
+                                    minlength="4"
+                                    required
+                                />
+                            </div>
+                        </div>
+
+                        <div class="form-item">
+                            <label for="email" data-i18n="form.email.label">电子邮箱</label>
+                            <div class="form-input">
+                                <input
+                                    name="email"
+                                    id="email"
+                                    type="email"
+                                    autocomplete="off"
+                                    spellcheck="false"
+                                    autocorrect="off"
+                                    autocapitalize="off"
+                                    required
+                                />
+                            </div>
+                        </div>
+
+                        <div class="form-item">
+                            <label for="password" data-i18n="form.password.label">密码</label>
+                            <div class="form-input form-input-stack toggle-password-display-flag">
+                                <input
+                                    name="password"
+                                    id="password"
+                                    type="password"
+                                    autocomplete="off"
+                                    spellcheck="false"
+                                    autocorrect="off"
+                                    autocapitalize="off"
+                                    minlength="5"
+                                    maxlength="257"
+                                    required
+                                />
+                                <div class="form-input-stack-icon toggle-password-button">
+                                    <svg class="password-hidden-icon" style="display: none" viewBox="0 0 24 24" width="1em" height="1em">
+                                        <path fill="currentColor" d="M12 3c5.392 0 9.878 3.88 10.819 9c-.94 5.12-5.427 9-10.819 9c-5.392 0-9.878-3.88-10.818-9C2.122 6.88 6.608 3 12 3Zm0 16a9.005 9.005 0 0 0 8.778-7a9.005 9.005 0 0 0-17.555 0A9.005 9.005 0 0 0 12 19Zm0-2.5a4.5 4.5 0 1 1 0-9a4.5 4.5 0 0 1 0 9Zm0-2a2.5 2.5 0 1 0 0-5a2.5 2.5 0 0 0 0 5Z"></path>
+                                    </svg>
+                                    <svg class="password-display-icon" viewBox="0 0 24 24" width="1em" height="1em">
+                                        <path fill="currentColor" d="M17.883 19.297A10.949 10.949 0 0 1 12 21c-5.392 0-9.878-3.88-10.818-9A10.982 10.982 0 0 1 4.52 5.935L1.394 2.808l1.414-1.414l19.799 19.798l-1.414 1.415l-3.31-3.31ZM5.936 7.35A8.965 8.965 0 0 0 3.223 12a9.005 9.005 0 0 0 13.201 5.838l-2.028-2.028A4.5 4.5 0 0 1 8.19 9.604L5.936 7.35Zm6.978 6.978l-3.242-3.241a2.5 2.5 0 0 0 3.241 3.241Zm7.893 2.265l-1.431-1.431A8.935 8.935 0 0 0 20.778 12A9.005 9.005 0 0 0 9.552 5.338L7.974 3.76C9.221 3.27 10.58 3 12 3c5.392 0 9.878 3.88 10.819 9a10.947 10.947 0 0 1-2.012 4.593Zm-9.084-9.084a4.5 4.5 0 0 1 4.769 4.769l-4.77-4.77Z"></path>
+                                    </svg>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="form-item">
+                            <label for="confirmPassword" data-i18n="form.confirmPassword.label">确认密码</label>
+                            <div class="form-input form-input-stack toggle-password-display-flag">
+                                <input
+                                    name="confirmPassword"
+                                    id="confirmPassword"
+                                    type="password"
+                                    autocomplete="off"
+                                    spellcheck="false"
+                                    autocorrect="off"
+                                    autocapitalize="off"
+                                    minlength="5"
+                                    maxlength="257"
+                                    required
+                                />
+                                <div class="form-input-stack-icon toggle-password-button">
+                                    <svg class="password-hidden-icon" style="display: none" viewBox="0 0 24 24" width="1em" height="1em">
+                                        <path fill="currentColor" d="M12 3c5.392 0 9.878 3.88 10.819 9c-.94 5.12-5.427 9-10.819 9c-5.392 0-9.878-3.88-10.818-9C2.122 6.88 6.608 3 12 3Zm0 16a9.005 9.005 0 0 0 8.778-7a9.005 9.005 0 0 0-17.555 0A9.005 9.005 0 0 0 12 19Zm0-2.5a4.5 4.5 0 1 1 0-9a4.5 4.5 0 0 1 0 9Zm0-2a2.5 2.5 0 1 0 0-5a2.5 2.5 0 0 0 0 5Z"></path>
+                                    </svg>
+                                    <svg class="password-display-icon" viewBox="0 0 24 24" width="1em" height="1em">
+                                        <path fill="currentColor" d="M17.883 19.297A10.949 10.949 0 0 1 12 21c-5.392 0-9.878-3.88-10.818-9A10.982 10.982 0 0 1 4.52 5.935L1.394 2.808l1.414-1.414l19.799 19.798l-1.414 1.415l-3.31-3.31ZM5.936 7.35A8.965 8.965 0 0 0 3.223 12a9.005 9.005 0 0 0 13.201 5.838l-2.028-2.028A4.5 4.5 0 0 1 8.19 9.604L5.936 7.35Zm6.978 6.978l-3.242-3.241a2.5 2.5 0 0 0 3.241 3.241Zm7.893 2.265l-1.431-1.431A8.935 8.935 0 0 0 20.778 12A9.005 9.005 0 0 0 9.552 5.338L7.974 3.76C9.221 3.27 10.58 3 12 3c5.392 0 9.878 3.88 10.819 9a10.947 10.947 0 0 1-2.012 4.593Zm-9.084-9.084a4.5 4.5 0 0 1 4.769 4.769l-4.77-4.77Z"></path>
+                                    </svg>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="btn-group">
+                        <button type="button" class="btn-secondary" id="prev-step-3" data-i18n="buttons.previous">上一步</button>
+                        <button type="button" id="next-step-3" data-i18n="buttons.next">下一步</button>
+                    </div>
+                </div>
+
+                <!-- Step 4: Complete -->
+                <div class="step-content" data-step="4">
+                    <div class="form-section">
+                        <div class="form-section-title" data-i18n="complete.title">完成安装</div>
+                        <p data-i18n="complete.description">点击"开始安装"按钮完成系统初始化。安装过程可能需要几秒钟时间。</p>
+                    </div>
+
+                    <div class="btn-group">
+                        <button type="button" class="btn-secondary" id="prev-step-4" data-i18n="buttons.previous">上一步</button>
+                        <button type="submit" id="submit-btn" data-i18n="form.submit">开始安装</button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script src="/js/main.js"></script>
+    <script>
+        const i18n = {
+            'en': {
+                'title': 'Setup - OpenOlah',
+                'steps.database': 'Database',
+                'steps.site': 'Site',
+                'steps.admin': 'Admin',
+                'steps.complete': 'Complete',
+                'database.title': 'Database Configuration',
+                'database.type.label': 'Database Type',
+                'database.type.sqlite': 'SQLite',
+                'database.type.mysql': 'MySQL',
+                'database.type.postgresql': 'PostgreSQL',
+                'database.path.label': 'Database File Path',
+                'database.host.label': 'Host',
+                'database.port.label': 'Port',
+                'database.username.label': 'Username',
+                'database.password.label': 'Password',
+                'database.name.label': 'Database Name',
+                'database.sslmode.label': 'SSL Mode',
+                'database.sslmode.disable': 'Disable',
+                'database.sslmode.require': 'Require',
+                'database.sslmode.verify-ca': 'Verify CA',
+                'database.sslmode.verify-full': 'Verify Full',
+                'database.testConnection': 'Test Connection',
+                'database.testing': 'Testing...',
+                'site.title': 'Site Information',
+                'admin.title': 'Administrator Account',
+                'complete.title': 'Complete Installation',
+                'complete.description': 'Click "Start Installation" button to complete system initialization. The installation process may take a few seconds.',
+                'form.language.label': 'Language',
+                'form.language.en': 'English',
+                'form.language.es': 'Español',
+                'form.language.zh-CN': '简体中文',
+                'form.language.zh-TW': '繁體中文',
+                'form.siteTitle.label': 'Site title',
+                'form.username.label': 'Username',
+                'form.email.label': 'Email',
+                'form.password.label': 'Password',
+                'form.confirmPassword.label': 'Confirm Password',
+                'form.externalUrl.label': 'External URL',
+                'form.submit': 'Start Installation',
+                'form.messages.h2.title': 'Notice',
+                'form.messages.h2.content': 'Please fill in the following information to complete the system initialization.',
+                'error.passwordMismatch': 'Passwords do not match',
+                'error.setupFailed': 'Setup failed, please try again',
+                'error.connectionFailed': 'Database connection failed',
+                'error.connectionSuccess': 'Database connection successful',
+                'error.required': 'This field is required',
+                'error.invalidEmail': 'Please enter a valid email address',
+                'error.invalidUrl': 'Please enter a valid URL',
+                'buttons.next': 'Next',
+                'buttons.previous': 'Previous',
+                'settingUp': 'Installing...'
+            },
+            'es': {
+                'title': 'Configuración - OpenOlah',
+                'steps.database': 'Base de datos',
+                'steps.site': 'Sitio',
+                'steps.admin': 'Admin',
+                'steps.complete': 'Completar',
+                'database.title': 'Configuración de Base de Datos',
+                'database.type.label': 'Tipo de Base de Datos',
+                'database.type.sqlite': 'SQLite',
+                'database.type.mysql': 'MySQL',
+                'database.type.postgresql': 'PostgreSQL',
+                'database.path.label': 'Ruta del Archivo de Base de Datos',
+                'database.host.label': 'Host',
+                'database.port.label': 'Puerto',
+                'database.username.label': 'Nombre de usuario',
+                'database.password.label': 'Contraseña',
+                'database.name.label': 'Nombre de la Base de Datos',
+                'database.sslmode.label': 'Modo SSL',
+                'database.sslmode.disable': 'Desactivar',
+                'database.sslmode.require': 'Requerir',
+                'database.sslmode.verify-ca': 'Verificar CA',
+                'database.sslmode.verify-full': 'Verificación completa',
+                'database.testConnection': 'Probar Conexión',
+                'database.testing': 'Probando...',
+                'site.title': 'Información del Sitio',
+                'admin.title': 'Cuenta de Administrador',
+                'complete.title': 'Completar Instalación',
+                'complete.description': 'Haga clic en el botón "Comenzar Instalación" para completar la inicialización del sistema. El proceso de instalación puede tomar unos segundos.',
+                'form.language.label': 'Idioma',
+                'form.language.en': 'English',
+                'form.language.es': 'Español',
+                'form.language.zh-CN': '简体中文',
+                'form.language.zh-TW': '繁體中文',
+                'form.siteTitle.label': 'Título del sitio',
+                'form.username.label': 'Nombre de usuario',
+                'form.email.label': 'Correo electrónico',
+                'form.password.label': 'Contraseña',
+                'form.confirmPassword.label': 'Confirmar contraseña',
+                'form.externalUrl.label': 'URL externa',
+                'form.submit': 'Comenzar Instalación',
+                'form.messages.h2.title': 'Aviso',
+                'form.messages.h2.content': 'Complete la siguiente información para completar la inicialización del sistema.',
+                'error.passwordMismatch': 'Las contraseñas no coinciden',
+                'error.setupFailed': 'Error de configuración, intente de nuevo',
+                'error.connectionFailed': 'Error de conexión a la base de datos',
+                'error.connectionSuccess': 'Conexión a la base de datos exitosa',
+                'error.required': 'Este campo es obligatorio',
+                'error.invalidEmail': 'Por favor ingrese un correo electrónico válido',
+                'error.invalidUrl': 'Por favor ingrese una URL válida',
+                'buttons.next': 'Siguiente',
+                'buttons.previous': 'Anterior',
+                'settingUp': 'Instalando...'
+            },
+            'zh-CN': {
+                'title': '系统初始化 - OpenOlah',
+                'steps.database': '数据库配置',
+                'steps.site': '站点信息',
+                'steps.admin': '管理员账户',
+                'steps.complete': '完成安装',
+                'database.title': '数据库配置',
+                'database.type.label': '数据库类型',
+                'database.type.sqlite': 'SQLite',
+                'database.type.mysql': 'MySQL',
+                'database.type.postgresql': 'PostgreSQL',
+                'database.path.label': '数据库文件路径',
+                'database.host.label': '主机地址',
+                'database.port.label': '端口',
+                'database.username.label': '用户名',
+                'database.password.label': '密码',
+                'database.name.label': '数据库名',
+                'database.sslmode.label': 'SSL模式',
+                'database.sslmode.disable': '禁用',
+                'database.sslmode.require': '要求',
+                'database.sslmode.verify-ca': '验证CA',
+                'database.sslmode.verify-full': '完全验证',
+                'database.testConnection': '测试连接',
+                'database.testing': '测试中...',
+                'site.title': '站点信息',
+                'admin.title': '管理员账户',
+                'complete.title': '完成安装',
+                'complete.description': '点击"开始安装"按钮完成系统初始化。安装过程可能需要几秒钟时间。',
+                'form.language.label': '语言',
+                'form.language.en': 'English',
+                'form.language.es': 'Español',
+                'form.language.zh-CN': '简体中文',
+                'form.language.zh-TW': '繁體中文',
+                'form.siteTitle.label': '站点标题',
+                'form.username.label': '用户名',
+                'form.email.label': '电子邮箱',
+                'form.password.label': '密码',
+                'form.confirmPassword.label': '确认密码',
+                'form.externalUrl.label': '外部访问地址',
+                'form.submit': '开始安装',
+                'form.messages.h2.title': '提示',
+                'form.messages.h2.content': '首次使用请填写以下信息完成系统初始化。',
+                'error.passwordMismatch': '两次输入的密码不一致',
+                'error.setupFailed': '初始化失败，请重试',
+                'error.connectionFailed': '数据库连接失败',
+                'error.connectionSuccess': '数据库连接成功',
+                'error.required': '此字段为必填项',
+                'error.invalidEmail': '请输入有效的电子邮箱地址',
+                'error.invalidUrl': '请输入有效的URL地址',
+                'buttons.next': '下一步',
+                'buttons.previous': '上一步',
+                'settingUp': '正在安装...'
+            },
+            'zh-TW': {
+                'title': '系統初始化 - OpenOlah',
+                'steps.database': '資料庫配置',
+                'steps.site': '站點信息',
+                'steps.admin': '管理員賬戶',
+                'steps.complete': '完成安裝',
+                'database.title': '資料庫配置',
+                'database.type.label': '資料庫類型',
+                'database.type.sqlite': 'SQLite',
+                'database.type.mysql': 'MySQL',
+                'database.type.postgresql': 'PostgreSQL',
+                'database.path.label': '資料庫檔案路徑',
+                'database.host.label': '主機地址',
+                'database.port.label': '端口',
+                'database.username.label': '使用者名稱',
+                'database.password.label': '密碼',
+                'database.name.label': '資料庫名',
+                'database.sslmode.label': 'SSL模式',
+                'database.sslmode.disable': '停用',
+                'database.sslmode.require': '要求',
+                'database.sslmode.verify-ca': '驗證CA',
+                'database.sslmode.verify-full': '完全驗證',
+                'database.testConnection': '測試連接',
+                'database.testing': '測試中...',
+                'site.title': '站點信息',
+                'admin.title': '管理員賬戶',
+                'complete.title': '完成安裝',
+                'complete.description': '點擊"開始安裝"按鈕完成系統初始化。安裝過程可能需要幾秒鐘時間。',
+                'form.language.label': '語言',
+                'form.language.en': 'English',
+                'form.language.es': 'Español',
+                'form.language.zh-CN': '简体中文',
+                'form.language.zh-TW': '繁體中文',
+                'form.siteTitle.label': '站點標題',
+                'form.username.label': '使用者名稱',
+                'form.email.label': '電子郵件',
+                'form.password.label': '密碼',
+                'form.confirmPassword.label': '確認密碼',
+                'form.externalUrl.label': '外部訪問地址',
+                'form.submit': '開始安裝',
+                'form.messages.h2.title': '提示',
+                'form.messages.h2.content': '首次使用請填寫以下信息完成系統初始化。',
+                'error.passwordMismatch': '兩次輸入的密碼不一致',
+                'error.setupFailed': '初始化失敗，請重試',
+                'error.connectionFailed': '資料庫連接失敗',
+                'error.connectionSuccess': '資料庫連接成功',
+                'error.required': '此欄位為必填項',
+                'error.invalidEmail': '請輸入有效的電子郵件地址',
+                'error.invalidUrl': '請輸入有效的URL地址',
+                'buttons.next': '下一步',
+                'buttons.previous': '上一步',
+                'settingUp': '正在安裝...'
+            }
+        };
+
+        let currentLang = 'zh-CN';
+        let currentStep = 1;
+        let setupState = {
+            database: null,
+            site: null,
+            admin: null
+        };
+
+        function getLang() {
+            const urlParams = new URLSearchParams(window.location.search);
+            const langParam = urlParams.get('language');
+            if (langParam && i18n[langParam]) {
+                return langParam;
+            }
+            const storedLang = localStorage.getItem('language');
+            if (storedLang && i18n[storedLang]) {
+                return storedLang;
+            }
+            const browserLang = navigator.language || navigator.userLanguage;
+            if (browserLang.startsWith('zh-TW') || browserLang.startsWith('zh-HK')) {
+                return 'zh-TW';
+            } else if (browserLang.startsWith('zh')) {
+                return 'zh-CN';
+            } else if (browserLang.startsWith('es')) {
+                return 'es';
+            }
+            return 'en';
+        }
+
+        function setLanguage(lang) {
+            currentLang = lang;
+            localStorage.setItem('language', lang);
+            document.documentElement.lang = lang === 'zh-TW' ? 'zh-TW' : (lang === 'zh-CN' ? 'zh' : lang);
+            
+            document.querySelectorAll('[data-i18n]').forEach(function(el) {
+                const key = el.getAttribute('data-i18n');
+                if (i18n[lang] && i18n[lang][key]) {
+                    if (el.tagName === 'TITLE') {
+                        document.title = i18n[lang][key];
+                    } else if (el.tagName === 'OPTION') {
+                        el.textContent = i18n[lang][key];
+                    } else {
+                        el.textContent = i18n[lang][key];
+                    }
+                }
+            });
+            
+            document.getElementById('language').value = lang;
+        }
+
+        function t(key) {
+            return i18n[currentLang][key] || i18n['en'][key] || key;
+        }
+
+        function updateStepIndicator(step) {
+            document.querySelectorAll('.setup-step').forEach(function(el) {
+                const stepNum = parseInt(el.getAttribute('data-step'));
+                el.classList.remove('active', 'completed');
+                if (stepNum < step) {
+                    el.classList.add('completed');
+                } else if (stepNum === step) {
+                    el.classList.add('active');
+                }
+            });
+
+            document.querySelectorAll('.step-content').forEach(function(el) {
+                const stepNum = parseInt(el.getAttribute('data-step'));
+                el.classList.remove('active');
+                if (stepNum === step) {
+                    el.classList.add('active');
+                }
+            });
+        }
+
+        function showError(message) {
+            const errorAlert = document.getElementById('error-alert');
+            const errorMessage = document.getElementById('error-message');
+            errorAlert.style.display = 'block';
+            errorMessage.textContent = message;
+        }
+
+        function hideError() {
+            document.getElementById('error-alert').style.display = 'none';
+        }
+
+        function getDatabaseConfig() {
+            const dbType = document.querySelector('input[name="dbType"]:checked').value;
+            
+            if (dbType === 'sqlite') {
+                return {
+                    type: 'sqlite',
+                    path: document.getElementById('dbPath').value
+                };
+            } else if (dbType === 'mysql') {
+                return {
+                    type: 'mysql',
+                    host: document.getElementById('dbHost').value,
+                    port: parseInt(document.getElementById('dbPort').value),
+                    username: document.getElementById('dbUsername').value,
+                    password: document.getElementById('dbPassword').value,
+                    database: document.getElementById('dbName').value
+                };
+            } else if (dbType === 'postgresql') {
+                return {
+                    type: 'postgresql',
+                    host: document.getElementById('pgHost').value,
+                    port: parseInt(document.getElementById('pgPort').value),
+                    username: document.getElementById('pgUsername').value,
+                    password: document.getElementById('pgPassword').value,
+                    database: document.getElementById('pgDatabase').value,
+                    sslmode: document.getElementById('pgSSLMode').value
+                };
+            }
+        }
+
+        function testDatabaseConnection() {
+            const dbConfig = getDatabaseConfig();
+            const testBtn = document.getElementById('test-connection-btn');
+            const statusDiv = document.getElementById('connection-status');
+            
+            testBtn.disabled = true;
+            testBtn.innerHTML = '<span class="loading-spinner"></span>' + t('database.testing');
+            statusDiv.className = 'connection-status';
+            statusDiv.textContent = '';
+
+            fetch('/system/setup/database/test', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(dbConfig)
+            })
+            .then(function(response) {
+                return response.json();
+            })
+            .then(function(data) {
+                if (data.success) {
+                    statusDiv.className = 'connection-status success';
+                    statusDiv.textContent = t('error.connectionSuccess');
+                } else {
+                    statusDiv.className = 'connection-status error';
+                    statusDiv.textContent = data.message || t('error.connectionFailed');
+                }
+            })
+            .catch(function(err) {
+                statusDiv.className = 'connection-status error';
+                statusDiv.textContent = err.message || t('error.connectionFailed');
+            })
+            .finally(function() {
+                testBtn.disabled = false;
+                testBtn.textContent = t('database.testConnection');
+            });
+        }
+
+        function submitSetupStep(step, data) {
+            return fetch('/system/setup/multi-step', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    step: step,
+                    ...data
+                })
+            })
+            .then(function(response) {
+                return response.json();
+            });
+        }
+
+        document.getElementById('language').addEventListener('change', function(e) {
+            const selectedLang = e.target.value;
+            const url = new URL(window.location.href);
+            url.searchParams.set('language', selectedLang);
+            history.replaceState(null, '', url.toString());
+            setLanguage(selectedLang);
+        });
+
+        document.querySelectorAll('.database-type-option').forEach(function(option) {
+            option.addEventListener('click', function() {
+                document.querySelectorAll('.database-type-option').forEach(function(opt) {
+                    opt.classList.remove('selected');
+                });
+                this.classList.add('selected');
+                
+                const dbType = this.querySelector('input').value;
+                document.getElementById('sqlite-config').style.display = dbType === 'sqlite' ? 'block' : 'none';
+                document.getElementById('mysql-config').style.display = dbType === 'mysql' ? 'block' : 'none';
+                document.getElementById('postgresql-config').style.display = dbType === 'postgresql' ? 'block' : 'none';
+            });
+        });
+
+        document.getElementById('test-connection-btn').addEventListener('click', testDatabaseConnection);
+
+        document.getElementById('next-step-1').addEventListener('click', function() {
+            hideError();
+            const dbConfig = getDatabaseConfig();
+            
+            submitSetupStep('database', { database: dbConfig })
+                .then(function(response) {
+                    if (response.success) {
+                        setupState.database = dbConfig;
+                        currentStep = 2;
+                        updateStepIndicator(currentStep);
+                    } else {
+                        showError(response.message || 'Database configuration failed');
+                    }
+                })
+                .catch(function(err) {
+                    showError(err.message || 'Database configuration failed');
+                });
+        });
+
+        document.getElementById('next-step-2').addEventListener('click', function() {
+            hideError();
+            const siteConfig = {
+                language: document.getElementById('language').value,
+                externalUrl: document.getElementById('externalUrl').value,
+                siteTitle: document.getElementById('siteTitle').value
+            };
+
+            if (!siteConfig.siteTitle) {
+                showError('Site title is required');
+                return;
+            }
+
+            submitSetupStep('site', { site: siteConfig })
+                .then(function(response) {
+                    if (response.success) {
+                        setupState.site = siteConfig;
+                        currentStep = 3;
+                        updateStepIndicator(currentStep);
+                    } else {
+                        showError(response.message || 'Site configuration failed');
+                    }
+                })
+                .catch(function(err) {
+                    showError(err.message || 'Site configuration failed');
+                });
+        });
+
+        document.getElementById('next-step-3').addEventListener('click', function() {
+            hideError();
+            const password = document.getElementById('password').value;
+            const confirmPassword = document.getElementById('confirmPassword').value;
+
+            if (password !== confirmPassword) {
+                showError(t('error.passwordMismatch'));
+                return;
+            }
+
+            const adminConfig = {
+                username: document.getElementById('username').value,
+                email: document.getElementById('email').value,
+                password: password
+            };
+
+            if (!adminConfig.username || !adminConfig.password || !adminConfig.email) {
+                showError('All fields are required');
+                return;
+            }
+
+            submitSetupStep('admin', { admin: adminConfig })
+                .then(function(response) {
+                    if (response.success) {
+                        setupState.admin = adminConfig;
+                        currentStep = 4;
+                        updateStepIndicator(currentStep);
+                    } else {
+                        showError(response.message || 'Admin configuration failed');
+                    }
+                })
+                .catch(function(err) {
+                    showError(err.message || 'Admin configuration failed');
+                });
+        });
+
+        document.getElementById('prev-step-2').addEventListener('click', function() {
+            currentStep = 1;
+            updateStepIndicator(currentStep);
+        });
+
+        document.getElementById('prev-step-3').addEventListener('click', function() {
+            currentStep = 2;
+            updateStepIndicator(currentStep);
+        });
+
+        document.getElementById('prev-step-4').addEventListener('click', function() {
+            currentStep = 3;
+            updateStepIndicator(currentStep);
+        });
+
+        document.addEventListener('DOMContentLoaded', function() {
+            const lang = getLang();
+            setLanguage(lang);
+
+            const externalUrlInput = document.getElementById('externalUrl');
+            if (!externalUrlInput.value) {
+                externalUrlInput.value = window.location.origin;
+            }
+
+            const form = document.getElementById('setup-form');
+            const submitBtn = document.getElementById('submit-btn');
+
+            form.addEventListener('submit', function(e) {
+                e.preventDefault();
+                hideError();
+                
+                submitBtn.disabled = true;
+                submitBtn.textContent = t('settingUp');
+
+                submitSetupStep('complete', {})
+                    .then(function(response) {
+                        if (response.success) {
+                            window.location.href = '/console/';
+                        } else {
+                            showError(response.message || t('error.setupFailed'));
+                            submitBtn.disabled = false;
+                            submitBtn.textContent = t('form.submit');
+                        }
+                    })
+                    .catch(function(err) {
+                        showError(err.message || t('error.setupFailed'));
+                        submitBtn.disabled = false;
+                        submitBtn.textContent = t('form.submit');
+                    });
+            });
+        });
+    </script>
+</body>
+</html>
