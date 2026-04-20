@@ -1,44 +1,55 @@
 package installer
 
 import (
-"time"
+	"context"
 
-"gorm.io/gorm"
-
-"openolah/internal/models"
+	"openolah/internal/extension/resource"
+	"openolah/internal/extension/settings"
 )
 
 const SystemInitializedKey = "system_initialized"
 
 type StateManager struct {
-db *gorm.DB
+	client resource.ExtensionClient
 }
 
-func NewStateManager(db *gorm.DB) *StateManager {
-return &StateManager{db: db}
+func NewStateManager(client resource.ExtensionClient) *StateManager {
+	return &StateManager{client: client}
 }
 
 func (s *StateManager) IsInitialized() bool {
-var setting models.Setting
-err := s.db.Where("`key` = ?", SystemInitializedKey).First(&setting).Error
-if err != nil {
-return false
-}
-return setting.Value == "true"
+	ctx := context.Background()
+	cm, err := s.getConfigMap(ctx, SystemInitializedKey)
+	if err != nil {
+		return false
+	}
+	if cm.Data == nil {
+		return false
+	}
+	return cm.Data["value"] == "true"
 }
 
 func (s *StateManager) SetInitialized() error {
-setting := models.Setting{
-Key:       SystemInitializedKey,
-Value:     "true",
-CreatedAt: time.Now(),
-UpdatedAt: time.Now(),
+	ctx := context.Background()
+	cm, err := s.getConfigMap(ctx, SystemInitializedKey)
+	if err != nil {
+		newCm := settings.NewConfigMap(SystemInitializedKey)
+		newCm.Data = map[string]string{"value": "true"}
+		return s.client.Create(ctx, newCm)
+	}
+	
+	if cm.Data == nil {
+		cm.Data = make(map[string]string)
+	}
+	cm.Data["value"] = "true"
+	return s.client.Update(ctx, cm)
 }
 
-var existingSetting models.Setting
-if err := s.db.Where("`key` = ?", SystemInitializedKey).First(&existingSetting).Error; err == gorm.ErrRecordNotFound {
-return s.db.Create(&setting).Error
-} else {
-return s.db.Model(&existingSetting).Update("value", "true").Error
-}
+func (s *StateManager) getConfigMap(ctx context.Context, name string) (*settings.ConfigMap, error) {
+	cm := &settings.ConfigMap{}
+	err := s.client.Get(ctx, name, cm)
+	if err != nil {
+		return nil, err
+	}
+	return cm, nil
 }

@@ -5,17 +5,35 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
 	"openolah/internal/auth"
-	"openolah/internal/models"
+	"openolah/internal/extension/security"
 )
 
 var db *gorm.DB
 
 func SetDB(database *gorm.DB) {
 	db = database
+}
+
+type UserModel struct {
+	ID          uint      `gorm:"primaryKey"`
+	Username    string    `gorm:"column:username"`
+	Email       string    `gorm:"column:email"`
+	Password    string    `gorm:"column:password"`
+	Nickname    string    `gorm:"column:nickname"`
+	Avatar      string    `gorm:"column:avatar"`
+	Role        string    `gorm:"column:role"`
+	Description string    `gorm:"column:description"`
+	CreatedAt   time.Time `gorm:"column:created_at"`
+	UpdatedAt   time.Time `gorm:"column:updated_at"`
+}
+
+func (UserModel) TableName() string {
+	return "users"
 }
 
 type RegisterRequest struct {
@@ -31,8 +49,8 @@ type LoginRequest struct {
 }
 
 type AuthResponse struct {
-	Token string      `json:"token"`
-	User  models.User `json:"user"`
+	Token string       `json:"token"`
+	User  security.User `json:"user"`
 }
 
 func Register(c *gin.Context) {
@@ -42,40 +60,35 @@ func Register(c *gin.Context) {
 		return
 	}
 
-	var existingUser models.User
-	if err := db.Where("username = ?", req.Username).First(&existingUser).Error; err == nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "username already exists"})
-		return
-	}
-
-	if err := db.Where("email = ?", req.Email).First(&existingUser).Error; err == nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "email already exists"})
-		return
-	}
-
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to hash password"})
 		return
 	}
 
-	user := models.User{
-		Username: req.Username,
-		Email:    req.Email,
-		Password: string(hashedPassword),
-		Nickname: req.Nickname,
+	nickname := req.Nickname
+	if nickname == "" {
+		nickname = req.Username
 	}
 
-	if user.Nickname == "" {
-		user.Nickname = user.Username
+	name := uuid.New().String()
+	spec := security.UserSpec{
+		DisplayName: nickname,
+		Email:       req.Email,
+		Password:    string(hashedPassword),
 	}
 
-	if err := db.Create(&user).Error; err != nil {
+	user := security.NewUser(name)
+	user.Spec = spec
+	user.Metadata.Labels["username"] = req.Username
+	user.Metadata.Labels["role"] = "author"
+
+	if err := createExtension(c.Request.Context(), user); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create user"})
 		return
 	}
 
-	token, err := auth.GenerateToken(user.ID, user.Username)
+	token, err := auth.GenerateToken(0, req.Username)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate token"})
 		return
@@ -85,7 +98,7 @@ func Register(c *gin.Context) {
 
 	c.JSON(http.StatusCreated, AuthResponse{
 		Token: token,
-		User:  user,
+		User:  *user,
 	})
 }
 
@@ -96,7 +109,7 @@ func Login(c *gin.Context) {
 		return
 	}
 
-	var user models.User
+	var user UserModel
 	if err := db.Where("username = ?", req.Username).First(&user).Error; err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credentials"})
 		return
@@ -107,7 +120,7 @@ func Login(c *gin.Context) {
 		return
 	}
 
-	token, err := auth.GenerateToken(user.ID, user.Username)
+	token, err := auth.GenerateToken(0, req.Username)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate token"})
 		return
@@ -115,17 +128,27 @@ func Login(c *gin.Context) {
 
 	c.SetCookie("SESSION", token, 86400*7, "/", "", false, true)
 
+	role := user.Role
+	if role == "" {
+		role = "author"
+	}
+
+	displayName := user.Nickname
+	if displayName == "" {
+		displayName = user.Username
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"token": token,
 		"user": gin.H{
-			"apiVersion": "v1alpha1",
-			"kind":       "User",
+			"apiVersion": security.UserGroup + "/" + security.UserVersion,
+			"kind":       security.UserKind,
 			"metadata": gin.H{
 				"name":              user.Username,
 				"creationTimestamp": user.CreatedAt,
 			},
 			"spec": gin.H{
-				"displayName": user.Nickname,
+				"displayName": displayName,
 				"email":       user.Email,
 				"avatar":      user.Avatar,
 				"bio":         user.Description,
@@ -136,7 +159,7 @@ func Login(c *gin.Context) {
 				"apiVersion": "v1alpha1",
 				"kind":       "Role",
 				"metadata": gin.H{
-					"name": user.Role,
+					"name": role,
 				},
 			},
 		},

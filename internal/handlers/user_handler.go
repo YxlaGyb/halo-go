@@ -2,13 +2,13 @@ package handlers
 
 import (
 	"net/http"
-	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
-	"gorm.io/gorm"
 
-	"openolah/internal/models"
+	"openolah/internal/extension/resource"
+	"openolah/internal/extension/security"
 )
 
 type UpdatePasswordRequest struct {
@@ -33,107 +33,44 @@ type UpdateUserRequest struct {
 }
 
 func ListUsers(c *gin.Context) {
-	keyword := c.Query("keyword")
-	fieldSelector := c.Query("fieldSelector")
-	
-	var users []models.User
-	query := db.Select("id, username, email, nickname, role, avatar, description, created_at, updated_at")
-
-	if keyword != "" {
-		query = query.Where("username LIKE ? OR nickname LIKE ? OR email LIKE ?", 
-			"%"+keyword+"%", "%"+keyword+"%", "%"+keyword+"%")
+	opts := resource.ListOptions{
+		Page:     parseIntQuery(c, "page", 1),
+		PageSize: parseIntQuery(c, "size", 100),
 	}
 
-	if err := query.Order("created_at DESC").Find(&users).Error; err != nil {
+	users, err := listUsers(c.Request.Context(), opts)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch users"})
 		return
 	}
 
-	items := make([]gin.H, 0, len(users))
-	for _, user := range users {
-		if fieldSelector != "" {
-			if containsFieldSelector(fieldSelector, "name!="+user.Username) {
-				continue
-			}
-			if containsFieldSelector(fieldSelector, "name!="+user.Username) {
-				continue
-			}
-		}
-		
-		items = append(items, gin.H{
-			"user": gin.H{
-				"apiVersion": "v1alpha1",
-				"kind":       "User",
-				"metadata": gin.H{
-					"name":              user.Username,
-					"creationTimestamp": user.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
-				},
-				"spec": gin.H{
-					"displayName": user.Nickname,
-					"email":       user.Email,
-					"avatar":      user.Avatar,
-					"bio":         user.Description,
-				},
-				"status": gin.H{
-					"registeredAt": user.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
-				},
-			},
-		})
+	items := make([]interface{}, len(users))
+	for i, user := range users {
+		items[i] = convertUserToHaloFormat(user)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"first":       true,
-		"hasNext":     false,
-		"hasPrevious": false,
-		"items":       items,
-		"last":        true,
-		"page":        1,
-		"size":        len(items),
-		"total":       len(items),
-		"totalPages":  1,
+		"items": items,
+		"total": len(users),
+		"page":  opts.Page,
+		"size":  opts.PageSize,
 	})
 }
 
-func containsFieldSelector(fieldSelector, pattern string) bool {
-	return len(fieldSelector) > 0 && len(pattern) > 0 && 
-		(fieldSelector == pattern || 
-		 len(fieldSelector) > len(pattern) && 
-		 (fieldSelector[:len(pattern)] == pattern || 
-		  fieldSelector[len(fieldSelector)-len(pattern):] == pattern ||
-		  containsSubstring(fieldSelector, pattern)))
-}
-
-func containsSubstring(s, substr string) bool {
-	for i := 0; i <= len(s)-len(substr); i++ {
-		if s[i:i+len(substr)] == substr {
-			return true
-		}
-	}
-	return false
-}
-
 func GetUser(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
+	name := c.Param("id")
+
+	user, err := getUser(c.Request.Context(), name)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid user id"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		return
 	}
 
-	var user models.User
-	if err := db.Select("id, username, email, nickname, role, avatar, description, created_at, updated_at").First(&user, id).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch user"})
-		return
-	}
-
-	c.JSON(http.StatusOK, user)
+	c.JSON(http.StatusOK, convertUserToHaloFormat(*user))
 }
 
 func GetCurrentUser(c *gin.Context) {
-	userID, exists := c.Get("user_id")
+	username, exists := c.Get("username")
 	if !exists {
 		c.JSON(http.StatusOK, gin.H{
 			"user": gin.H{
@@ -152,53 +89,28 @@ func GetCurrentUser(c *gin.Context) {
 		return
 	}
 
-	var user models.User
-	if err := db.Select("id, username, email, nickname, role, avatar, description, created_at, updated_at").First(&user, userID).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusOK, gin.H{
-				"user": gin.H{
-					"apiVersion": "v1alpha1",
-					"kind":       "User",
-					"metadata": gin.H{
-						"name": "anonymousUser",
-					},
-					"spec": gin.H{
-						"displayName": "Anonymous User",
-						"email":       "",
-					},
+	user, err := getUser(c.Request.Context(), username.(string))
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{
+			"user": gin.H{
+				"apiVersion": "v1alpha1",
+				"kind":       "User",
+				"metadata": gin.H{
+					"name": "anonymousUser",
 				},
-				"roles": []gin.H{},
-			})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch user"})
+				"spec": gin.H{
+					"displayName": "Anonymous User",
+					"email":       "",
+				},
+			},
+			"roles": []gin.H{},
+		})
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"user": gin.H{
-			"apiVersion": "v1alpha1",
-			"kind":       "User",
-			"metadata": gin.H{
-				"name":              user.Username,
-				"creationTimestamp": user.CreatedAt,
-			},
-			"spec": gin.H{
-				"displayName": user.Nickname,
-				"email":       user.Email,
-				"avatar":      user.Avatar,
-				"bio":         user.Description,
-			},
-		},
-		"roles": []gin.H{
-			{
-				"apiVersion": "v1alpha1",
-				"kind":       "Role",
-				"metadata": gin.H{
-					"name": user.Role,
-				},
-			},
-		},
+		"user":  convertUserToHaloFormat(*user),
+		"roles": []gin.H{},
 	})
 }
 
@@ -206,17 +118,6 @@ func CreateUser(c *gin.Context) {
 	var req CreateUserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	var existingUser models.User
-	if err := db.Where("username = ?", req.Username).First(&existingUser).Error; err == nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "username already exists"})
-		return
-	}
-
-	if err := db.Where("email = ?", req.Email).First(&existingUser).Error; err == nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "email already exists"})
 		return
 	}
 
@@ -231,38 +132,37 @@ func CreateUser(c *gin.Context) {
 		role = "author"
 	}
 
-	user := models.User{
-		Username: req.Username,
-		Email:    req.Email,
-		Password: string(hashedPassword),
-		Nickname: req.Nickname,
-		Role:     role,
+	nickname := req.Nickname
+	if nickname == "" {
+		nickname = req.Username
 	}
 
-	if user.Nickname == "" {
-		user.Nickname = user.Username
+	name := uuid.New().String()
+	spec := security.UserSpec{
+		DisplayName: nickname,
+		Email:       req.Email,
+		Password:    string(hashedPassword),
 	}
 
-	if err := db.Create(&user).Error; err != nil {
+	user := security.NewUser(name)
+	user.Spec = spec
+	user.Metadata.Labels["role"] = role
+	user.Metadata.Labels["username"] = req.Username
+
+	if err := createExtension(c.Request.Context(), user); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create user"})
 		return
 	}
 
-	c.JSON(http.StatusCreated, gin.H{
-		"id":         user.ID,
-		"username":   user.Username,
-		"email":      user.Email,
-		"nickname":   user.Nickname,
-		"role":       user.Role,
-		"avatar":     user.Avatar,
-		"created_at": user.CreatedAt,
-	})
+	c.JSON(http.StatusCreated, convertUserToHaloFormat(*user))
 }
 
 func UpdateUser(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
+	name := c.Param("id")
+
+	user, err := getUser(c.Request.Context(), name)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid user id"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		return
 	}
 
@@ -272,77 +172,38 @@ func UpdateUser(c *gin.Context) {
 		return
 	}
 
-	var user models.User
-	if err := db.First(&user, id).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch user"})
-		return
-	}
-
-	if req.Username != "" && req.Username != user.Username {
-		var existingUser models.User
-		if err := db.Where("username = ? AND id != ?", req.Username, id).First(&existingUser).Error; err == nil {
-			c.JSON(http.StatusConflict, gin.H{"error": "username already exists"})
-			return
-		}
-		user.Username = req.Username
-	}
-
-	if req.Email != "" && req.Email != user.Email {
-		var existingUser models.User
-		if err := db.Where("email = ? AND id != ?", req.Email, id).First(&existingUser).Error; err == nil {
-			c.JSON(http.StatusConflict, gin.H{"error": "email already exists"})
-			return
-		}
-		user.Email = req.Email
-	}
-
 	if req.Nickname != "" {
-		user.Nickname = req.Nickname
+		user.Spec.DisplayName = req.Nickname
 	}
-
-	if req.Role != "" {
-		user.Role = req.Role
+	if req.Email != "" {
+		user.Spec.Email = req.Email
 	}
-
 	if req.Avatar != "" {
-		user.Avatar = req.Avatar
+		user.Spec.Avatar = req.Avatar
+	}
+	if req.Role != "" {
+		user.Metadata.Labels["role"] = req.Role
 	}
 
-	if err := db.Save(&user).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update user"})
+	if err := updateExtension(c.Request.Context(), user); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"id":         user.ID,
-		"username":   user.Username,
-		"email":      user.Email,
-		"nickname":   user.Nickname,
-		"role":       user.Role,
-		"avatar":     user.Avatar,
-		"updated_at": user.UpdatedAt,
-	})
+	c.JSON(http.StatusOK, convertUserToHaloFormat(*user))
 }
 
 func DeleteUser(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid user id"})
-		return
+	name := c.Param("id")
+
+	gvk := resource.GroupVersionKind{
+		Group:   security.UserGroup,
+		Version: security.UserVersion,
+		Kind:    security.UserKind,
 	}
 
-	result := db.Delete(&models.User{}, id)
-	if result.Error != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete user"})
-		return
-	}
-
-	if result.RowsAffected == 0 {
-		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+	if err := deleteExtension(c.Request.Context(), name, gvk); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -350,19 +211,22 @@ func DeleteUser(c *gin.Context) {
 }
 
 func UpdatePassword(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid user id"})
-		return
-	}
+	name := c.Param("id")
 
-	currentUserID, exists := c.Get("user_id")
+	currentUsername, exists := c.Get("username")
 	if !exists {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not authenticated"})
 		return
 	}
 
-	if uint(currentUserID.(uint)) != uint(id) {
+	user, err := getUser(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+		return
+	}
+
+	username := user.Metadata.Labels["username"]
+	if username != currentUsername.(string) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "you can only change your own password"})
 		return
 	}
@@ -373,17 +237,7 @@ func UpdatePassword(c *gin.Context) {
 		return
 	}
 
-	var user models.User
-	if err := db.First(&user, id).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch user"})
-		return
-	}
-
-	if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(req.OldPassword)); err != nil {
+	if err := bcrypt.CompareHashAndPassword([]byte(user.Spec.Password), []byte(req.OldPassword)); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "incorrect old password"})
 		return
 	}
@@ -394,8 +248,9 @@ func UpdatePassword(c *gin.Context) {
 		return
 	}
 
-	user.Password = string(hashedPassword)
-	if err := db.Save(&user).Error; err != nil {
+	user.Spec.Password = string(hashedPassword)
+
+	if err := updateExtension(c.Request.Context(), user); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update password"})
 		return
 	}
@@ -404,7 +259,7 @@ func UpdatePassword(c *gin.Context) {
 }
 
 func GetUserPermissions(c *gin.Context) {
-	userID, exists := c.Get("user_id")
+	username, exists := c.Get("username")
 	if !exists {
 		c.JSON(http.StatusOK, gin.H{
 			"roles":         []interface{}{},
@@ -414,8 +269,8 @@ func GetUserPermissions(c *gin.Context) {
 		return
 	}
 
-	var user models.User
-	if err := db.Select("id, username, role").First(&user, userID).Error; err != nil {
+	user, err := getUser(c.Request.Context(), username.(string))
+	if err != nil {
 		c.JSON(http.StatusOK, gin.H{
 			"roles":         []interface{}{},
 			"permissions":   []interface{}{},
@@ -424,7 +279,10 @@ func GetUserPermissions(c *gin.Context) {
 		return
 	}
 
-	uiPermissions := []string{"*"}
+	role := user.Metadata.Labels["role"]
+	if role == "" {
+		role = "author"
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"roles": []gin.H{
@@ -432,7 +290,7 @@ func GetUserPermissions(c *gin.Context) {
 				"apiVersion": "v1alpha1",
 				"kind":       "Role",
 				"metadata": gin.H{
-					"name": user.Role,
+					"name": role,
 				},
 			},
 		},
@@ -441,10 +299,38 @@ func GetUserPermissions(c *gin.Context) {
 				"apiVersion": "v1alpha1",
 				"kind":       "Role",
 				"metadata": gin.H{
-					"name": user.Role,
+					"name": role,
 				},
 			},
 		},
-		"uiPermissions": uiPermissions,
+		"uiPermissions": []string{"*"},
 	})
+}
+
+func convertUserToHaloFormat(user security.User) map[string]interface{} {
+	username := user.Metadata.Labels["username"]
+	if username == "" {
+		username = user.Metadata.Name
+	}
+
+	role := user.Metadata.Labels["role"]
+	if role == "" {
+		role = "author"
+	}
+
+	return map[string]interface{}{
+		"apiVersion": security.UserGroup + "/" + security.UserVersion,
+		"kind":       security.UserKind,
+		"metadata": map[string]interface{}{
+			"name":              username,
+			"creationTimestamp": user.Metadata.CreationTimestamp,
+			"labels":            user.Metadata.Labels,
+		},
+		"spec": map[string]interface{}{
+			"displayName": user.Spec.DisplayName,
+			"email":       user.Spec.Email,
+			"avatar":      user.Spec.Avatar,
+			"bio":         user.Spec.Bio,
+		},
+	}
 }

@@ -1,22 +1,25 @@
 package backup
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"time"
 
-	"gorm.io/gorm"
-
-	"openolah/internal/models"
+	"openolah/internal/extension/content"
+	"openolah/internal/extension/core"
+	"openolah/internal/extension/resource"
+	"openolah/internal/extension/security"
+	"openolah/internal/extension/settings"
 )
 
 type RestoreService struct {
-	db *gorm.DB
+	client resource.ExtensionClient
 }
 
-func NewRestoreService(db *gorm.DB) *RestoreService {
-	return &RestoreService{db: db}
+func NewRestoreService(client resource.ExtensionClient) *RestoreService {
+	return &RestoreService{client: client}
 }
 
 func (s *RestoreService) RestoreFromFile(filepath string) error {
@@ -30,112 +33,104 @@ func (s *RestoreService) RestoreFromFile(filepath string) error {
 		return fmt.Errorf("failed to parse backup file: %w", err)
 	}
 
-	return s.restoreAll(&backupData)
+	return s.restoreAll(context.Background(), &backupData)
 }
 
-func (s *RestoreService) restoreAll(data *BackupData) error {
-	if err := s.restoreUsers(data.Users); err != nil {
+func (s *RestoreService) restoreAll(ctx context.Context, data *BackupData) error {
+	if err := s.restoreUsers(ctx, data.Users); err != nil {
 		return fmt.Errorf("failed to restore users: %w", err)
 	}
 
-	if err := s.restoreCategories(data.Categories); err != nil {
+	if err := s.restoreCategories(ctx, data.Categories); err != nil {
 		return fmt.Errorf("failed to restore categories: %w", err)
 	}
 
-	if err := s.restoreTags(data.Tags); err != nil {
+	if err := s.restoreTags(ctx, data.Tags); err != nil {
 		return fmt.Errorf("failed to restore tags: %w", err)
 	}
 
-	if err := s.restorePosts(data.Posts); err != nil {
+	if err := s.restorePosts(ctx, data.Posts); err != nil {
 		return fmt.Errorf("failed to restore posts: %w", err)
 	}
 
-	if err := s.restorePages(data.Pages); err != nil {
+	if err := s.restorePages(ctx, data.Pages); err != nil {
 		return fmt.Errorf("failed to restore pages: %w", err)
 	}
 
-	if err := s.restoreMenus(data.Menus); err != nil {
+	if err := s.restoreMenus(ctx, data.Menus); err != nil {
 		return fmt.Errorf("failed to restore menus: %w", err)
 	}
 
-	if err := s.restoreSettings(data.Settings); err != nil {
-		return fmt.Errorf("failed to restore settings: %w", err)
+	if err := s.restoreConfigMaps(ctx, data.ConfigMaps); err != nil {
+		return fmt.Errorf("failed to restore configMaps: %w", err)
 	}
 
 	return nil
 }
 
-func (s *RestoreService) restoreUsers(users []UserBackup) error {
+func (s *RestoreService) restoreUsers(ctx context.Context, users []UserBackup) error {
 	for _, user := range users {
-		var existing models.User
-		result := s.db.Where("id = ?", user.ID).First(&existing)
-
+		existing := &security.User{}
+		err := s.client.Get(ctx, user.Name, existing)
+		
 		createdAt, _ := time.Parse(time.RFC3339, user.CreatedAt)
-		updatedAt, _ := time.Parse(time.RFC3339, user.UpdatedAt)
 
-		if result.Error == gorm.ErrRecordNotFound {
-			newUser := models.User{
-				ID:          user.ID,
-				Username:    user.Username,
-				Email:       user.Email,
-				Nickname:    user.Nickname,
-				Role:        user.Role,
-				Avatar:      user.Avatar,
-				Description: user.Description,
-				CreatedAt:   createdAt,
-				UpdatedAt:   updatedAt,
-			}
-			if err := s.db.Create(&newUser).Error; err != nil {
-				return fmt.Errorf("failed to create user %s: %w", user.Username, err)
+		if err != nil {
+			newUser := security.NewUser(user.Name)
+			newUser.Spec.DisplayName = user.DisplayName
+			newUser.Spec.Email = user.Email
+			newUser.Spec.Phone = user.Phone
+			newUser.Spec.Avatar = user.Avatar
+			newUser.Spec.Bio = user.Bio
+			newUser.Spec.Disabled = user.Disabled
+			newUser.Metadata.CreationTimestamp = createdAt
+			if err := s.client.Create(ctx, newUser); err != nil {
+				return fmt.Errorf("failed to create user %s: %w", user.Name, err)
 			}
 		} else {
-			existing.Username = user.Username
-			existing.Email = user.Email
-			existing.Nickname = user.Nickname
-			existing.Role = user.Role
-			existing.Avatar = user.Avatar
-			existing.Description = user.Description
-			existing.UpdatedAt = updatedAt
-			if err := s.db.Save(&existing).Error; err != nil {
-				return fmt.Errorf("failed to update user %s: %w", user.Username, err)
+			existing.Spec.DisplayName = user.DisplayName
+			existing.Spec.Email = user.Email
+			existing.Spec.Phone = user.Phone
+			existing.Spec.Avatar = user.Avatar
+			existing.Spec.Bio = user.Bio
+			existing.Spec.Disabled = user.Disabled
+			if err := s.client.Update(ctx, existing); err != nil {
+				return fmt.Errorf("failed to update user %s: %w", user.Name, err)
 			}
 		}
 	}
 	return nil
 }
 
-func (s *RestoreService) restoreCategories(categories []CategoryBackup) error {
+func (s *RestoreService) restoreCategories(ctx context.Context, categories []CategoryBackup) error {
 	for _, cat := range categories {
-		var existing models.Category
-		result := s.db.Where("id = ?", cat.ID).First(&existing)
+		existing := &content.Category{}
+		err := s.client.Get(ctx, cat.Name, existing)
 
 		createdAt, _ := time.Parse(time.RFC3339, cat.CreatedAt)
-		updatedAt, _ := time.Parse(time.RFC3339, cat.UpdatedAt)
 
-		if result.Error == gorm.ErrRecordNotFound {
-			newCat := models.Category{
-				ID:          cat.ID,
-				Name:        cat.Name,
-				Slug:        cat.Slug,
-				Description: cat.Description,
-				ParentID:    cat.ParentID,
-				Thumbnail:   cat.Thumbnail,
-				Priority:    cat.Priority,
-				CreatedAt:   createdAt,
-				UpdatedAt:   updatedAt,
-			}
-			if err := s.db.Create(&newCat).Error; err != nil {
+		if err != nil {
+			newCat := content.NewCategory(cat.Name)
+			newCat.Spec.DisplayName = cat.DisplayName
+			newCat.Spec.Slug = cat.Slug
+			newCat.Spec.Description = cat.Description
+			newCat.Spec.Cover = cat.Cover
+			newCat.Spec.Priority = cat.Priority
+			newCat.Spec.ParentName = cat.ParentName
+			newCat.Spec.Children = cat.Children
+			newCat.Metadata.CreationTimestamp = createdAt
+			if err := s.client.Create(ctx, newCat); err != nil {
 				return fmt.Errorf("failed to create category %s: %w", cat.Name, err)
 			}
 		} else {
-			existing.Name = cat.Name
-			existing.Slug = cat.Slug
-			existing.Description = cat.Description
-			existing.ParentID = cat.ParentID
-			existing.Thumbnail = cat.Thumbnail
-			existing.Priority = cat.Priority
-			existing.UpdatedAt = updatedAt
-			if err := s.db.Save(&existing).Error; err != nil {
+			existing.Spec.DisplayName = cat.DisplayName
+			existing.Spec.Slug = cat.Slug
+			existing.Spec.Description = cat.Description
+			existing.Spec.Cover = cat.Cover
+			existing.Spec.Priority = cat.Priority
+			existing.Spec.ParentName = cat.ParentName
+			existing.Spec.Children = cat.Children
+			if err := s.client.Update(ctx, existing); err != nil {
 				return fmt.Errorf("failed to update category %s: %w", cat.Name, err)
 			}
 		}
@@ -143,34 +138,29 @@ func (s *RestoreService) restoreCategories(categories []CategoryBackup) error {
 	return nil
 }
 
-func (s *RestoreService) restoreTags(tags []TagBackup) error {
+func (s *RestoreService) restoreTags(ctx context.Context, tags []TagBackup) error {
 	for _, tag := range tags {
-		var existing models.Tag
-		result := s.db.Where("id = ?", tag.ID).First(&existing)
+		existing := &content.Tag{}
+		err := s.client.Get(ctx, tag.Name, existing)
 
 		createdAt, _ := time.Parse(time.RFC3339, tag.CreatedAt)
-		updatedAt, _ := time.Parse(time.RFC3339, tag.UpdatedAt)
 
-		if result.Error == gorm.ErrRecordNotFound {
-			newTag := models.Tag{
-				ID:        tag.ID,
-				Name:      tag.Name,
-				Slug:      tag.Slug,
-				Color:     tag.Color,
-				Thumbnail: tag.Thumbnail,
-				CreatedAt: createdAt,
-				UpdatedAt: updatedAt,
-			}
-			if err := s.db.Create(&newTag).Error; err != nil {
+		if err != nil {
+			newTag := content.NewTag(tag.Name)
+			newTag.Spec.DisplayName = tag.DisplayName
+			newTag.Spec.Slug = tag.Slug
+			newTag.Spec.Color = tag.Color
+			newTag.Spec.Cover = tag.Cover
+			newTag.Metadata.CreationTimestamp = createdAt
+			if err := s.client.Create(ctx, newTag); err != nil {
 				return fmt.Errorf("failed to create tag %s: %w", tag.Name, err)
 			}
 		} else {
-			existing.Name = tag.Name
-			existing.Slug = tag.Slug
-			existing.Color = tag.Color
-			existing.Thumbnail = tag.Thumbnail
-			existing.UpdatedAt = updatedAt
-			if err := s.db.Save(&existing).Error; err != nil {
+			existing.Spec.DisplayName = tag.DisplayName
+			existing.Spec.Slug = tag.Slug
+			existing.Spec.Color = tag.Color
+			existing.Spec.Cover = tag.Cover
+			if err := s.client.Update(ctx, existing); err != nil {
 				return fmt.Errorf("failed to update tag %s: %w", tag.Name, err)
 			}
 		}
@@ -178,211 +168,174 @@ func (s *RestoreService) restoreTags(tags []TagBackup) error {
 	return nil
 }
 
-func (s *RestoreService) restorePosts(posts []PostBackup) error {
+func (s *RestoreService) restorePosts(ctx context.Context, posts []PostBackup) error {
 	for _, post := range posts {
-		var existing models.Post
-		result := s.db.Where("id = ?", post.ID).First(&existing)
+		existing := &content.Post{}
+		err := s.client.Get(ctx, post.Name, existing)
 
 		createdAt, _ := time.Parse(time.RFC3339, post.CreatedAt)
-		updatedAt, _ := time.Parse(time.RFC3339, post.UpdatedAt)
 
-		if result.Error == gorm.ErrRecordNotFound {
-			newPost := models.Post{
-				ID:              post.ID,
-				Title:           post.Title,
-				Slug:            post.Slug,
-				Content:         post.Content,
-				Status:          post.Status,
-				WordCount:       post.WordCount,
-				IsTop:           post.IsTop,
-				UserID:          post.UserID,
-				Thumbnail:       post.Thumbnail,
-				Summary:         post.Summary,
-				Visits:          post.Visits,
-				CreatedAt:       createdAt,
-				UpdatedAt:       updatedAt,
+		if err != nil {
+			newPost := content.NewPost(post.Name)
+			newPost.Spec.Title = post.Title
+			newPost.Spec.Slug = post.Slug
+			newPost.Spec.ReleaseSnapshot = post.ReleaseSnapshot
+			newPost.Spec.HeadSnapshot = post.HeadSnapshot
+			newPost.Spec.Owner = post.Owner
+			newPost.Spec.Cover = post.Cover
+			newPost.Spec.Publish = post.Publish
+			newPost.Spec.Pinned = post.Pinned
+			newPost.Spec.AllowComment = post.AllowComment
+			newPost.Spec.Visible = content.VisibleEnum(post.Visible)
+			newPost.Spec.Excerpt = content.PostExcerpt{
+				AutoGenerate: post.Excerpt == "",
+				Raw:          post.Excerpt,
 			}
-			if err := s.db.Create(&newPost).Error; err != nil {
-				return fmt.Errorf("failed to create post %s: %w", post.Title, err)
+			newPost.Spec.Categories = post.Categories
+			newPost.Spec.Tags = post.Tags
+			newPost.Metadata.CreationTimestamp = createdAt
+			if err := s.client.Create(ctx, newPost); err != nil {
+				return fmt.Errorf("failed to create post %s: %w", post.Name, err)
 			}
-			s.restorePostRelations(newPost.ID, post.CategoryIDs, post.TagIDs)
 		} else {
-			existing.Title = post.Title
-			existing.Slug = post.Slug
-			existing.Content = post.Content
-			existing.Status = post.Status
-			existing.WordCount = post.WordCount
-			existing.IsTop = post.IsTop
-			existing.UserID = post.UserID
-			existing.Thumbnail = post.Thumbnail
-			existing.Summary = post.Summary
-			existing.Visits = post.Visits
-			existing.UpdatedAt = updatedAt
-			if err := s.db.Save(&existing).Error; err != nil {
-				return fmt.Errorf("failed to update post %s: %w", post.Title, err)
+			existing.Spec.Title = post.Title
+			existing.Spec.Slug = post.Slug
+			existing.Spec.ReleaseSnapshot = post.ReleaseSnapshot
+			existing.Spec.HeadSnapshot = post.HeadSnapshot
+			existing.Spec.Owner = post.Owner
+			existing.Spec.Cover = post.Cover
+			existing.Spec.Publish = post.Publish
+			existing.Spec.Pinned = post.Pinned
+			existing.Spec.AllowComment = post.AllowComment
+			existing.Spec.Visible = content.VisibleEnum(post.Visible)
+			existing.Spec.Excerpt = content.PostExcerpt{
+				AutoGenerate: post.Excerpt == "",
+				Raw:          post.Excerpt,
 			}
-			s.restorePostRelations(existing.ID, post.CategoryIDs, post.TagIDs)
+			existing.Spec.Categories = post.Categories
+			existing.Spec.Tags = post.Tags
+			if err := s.client.Update(ctx, existing); err != nil {
+				return fmt.Errorf("failed to update post %s: %w", post.Name, err)
+			}
 		}
 	}
 	return nil
 }
 
-func (s *RestoreService) restorePostRelations(postID uint, categoryIDs, tagIDs []uint) {
-	s.db.Where("post_id = ?", postID).Delete(&models.PostCategory{})
-	s.db.Where("post_id = ?", postID).Delete(&models.PostTag{})
-
-	for _, catID := range categoryIDs {
-		s.db.Create(&models.PostCategory{PostID: postID, CategoryID: catID})
-	}
-
-	for _, tagID := range tagIDs {
-		s.db.Create(&models.PostTag{PostID: postID, TagID: tagID})
-	}
-}
-
-func (s *RestoreService) restorePages(pages []PageBackup) error {
+func (s *RestoreService) restorePages(ctx context.Context, pages []PageBackup) error {
 	for _, page := range pages {
-		var existing models.Page
-		result := s.db.Where("id = ?", page.ID).First(&existing)
+		existing := &content.SinglePage{}
+		err := s.client.Get(ctx, page.Name, existing)
 
 		createdAt, _ := time.Parse(time.RFC3339, page.CreatedAt)
-		updatedAt, _ := time.Parse(time.RFC3339, page.UpdatedAt)
 
-		if result.Error == gorm.ErrRecordNotFound {
-			newPage := models.Page{
-				ID:        page.ID,
-				Title:     page.Title,
-				Slug:      page.Slug,
-				Content:   page.Content,
-				Status:    page.Status,
-				UserID:    page.UserID,
-				Thumbnail: page.Thumbnail,
-				CreatedAt: createdAt,
-				UpdatedAt: updatedAt,
+		if err != nil {
+			newPage := content.NewSinglePage(page.Name)
+			newPage.Spec.Title = page.Title
+			newPage.Spec.Slug = page.Slug
+			newPage.Spec.ReleaseSnapshot = page.ReleaseSnapshot
+			newPage.Spec.HeadSnapshot = page.HeadSnapshot
+			newPage.Spec.Owner = page.Owner
+			newPage.Spec.Cover = page.Cover
+			newPage.Spec.Publish = page.Publish
+			newPage.Spec.Pinned = page.Pinned
+			newPage.Spec.AllowComment = page.AllowComment
+			newPage.Spec.Visible = content.VisibleEnum(page.Visible)
+			newPage.Spec.Excerpt = content.PostExcerpt{
+				AutoGenerate: page.Excerpt == "",
+				Raw:          page.Excerpt,
 			}
-			if err := s.db.Create(&newPage).Error; err != nil {
-				return fmt.Errorf("failed to create page %s: %w", page.Title, err)
+			newPage.Metadata.CreationTimestamp = createdAt
+			if err := s.client.Create(ctx, newPage); err != nil {
+				return fmt.Errorf("failed to create page %s: %w", page.Name, err)
 			}
 		} else {
-			existing.Title = page.Title
-			existing.Slug = page.Slug
-			existing.Content = page.Content
-			existing.Status = page.Status
-			existing.UserID = page.UserID
-			existing.Thumbnail = page.Thumbnail
-			existing.UpdatedAt = updatedAt
-			if err := s.db.Save(&existing).Error; err != nil {
-				return fmt.Errorf("failed to update page %s: %w", page.Title, err)
+			existing.Spec.Title = page.Title
+			existing.Spec.Slug = page.Slug
+			existing.Spec.ReleaseSnapshot = page.ReleaseSnapshot
+			existing.Spec.HeadSnapshot = page.HeadSnapshot
+			existing.Spec.Owner = page.Owner
+			existing.Spec.Cover = page.Cover
+			existing.Spec.Publish = page.Publish
+			existing.Spec.Pinned = page.Pinned
+			existing.Spec.AllowComment = page.AllowComment
+			existing.Spec.Visible = content.VisibleEnum(page.Visible)
+			existing.Spec.Excerpt = content.PostExcerpt{
+				AutoGenerate: page.Excerpt == "",
+				Raw:          page.Excerpt,
+			}
+			if err := s.client.Update(ctx, existing); err != nil {
+				return fmt.Errorf("failed to update page %s: %w", page.Name, err)
 			}
 		}
 	}
 	return nil
 }
 
-func (s *RestoreService) restoreMenus(menus []MenuBackup) error {
-	menuIDMap := make(map[uint]uint)
-
+func (s *RestoreService) restoreMenus(ctx context.Context, menus []MenuBackup) error {
 	for _, menu := range menus {
-		var existing models.Menu
-		result := s.db.Where("id = ?", menu.ID).First(&existing)
+		existing := &core.Menu{}
+		err := s.client.Get(ctx, menu.Name, existing)
 
 		createdAt, _ := time.Parse(time.RFC3339, menu.CreatedAt)
-		updatedAt, _ := time.Parse(time.RFC3339, menu.UpdatedAt)
 
-		var newMenuID uint
-		if result.Error == gorm.ErrRecordNotFound {
-			newMenu := models.Menu{
-				ID:        menu.ID,
-				Name:      menu.Name,
-				Slug:      menu.Slug,
-				CreatedAt: createdAt,
-				UpdatedAt: updatedAt,
-			}
-			if err := s.db.Create(&newMenu).Error; err != nil {
+		menuItems := s.convertToMenuItems(menu.Items)
+
+		if err != nil {
+			newMenu := core.NewMenu(menu.Name)
+			newMenu.Spec.DisplayName = menu.DisplayName
+			newMenu.Spec.MenuItems = menuItems
+			newMenu.Metadata.CreationTimestamp = createdAt
+			if err := s.client.Create(ctx, newMenu); err != nil {
 				return fmt.Errorf("failed to create menu %s: %w", menu.Name, err)
 			}
-			newMenuID = newMenu.ID
 		} else {
-			existing.Name = menu.Name
-			existing.Slug = menu.Slug
-			existing.UpdatedAt = updatedAt
-			if err := s.db.Save(&existing).Error; err != nil {
+			existing.Spec.DisplayName = menu.DisplayName
+			existing.Spec.MenuItems = menuItems
+			if err := s.client.Update(ctx, existing); err != nil {
 				return fmt.Errorf("failed to update menu %s: %w", menu.Name, err)
 			}
-			newMenuID = existing.ID
-		}
-		menuIDMap[menu.ID] = newMenuID
-	}
-
-	for _, menu := range menus {
-		newMenuID := menuIDMap[menu.ID]
-		s.db.Where("menu_id = ?", newMenuID).Delete(&models.MenuItem{})
-
-		itemIDMap := make(map[uint]uint)
-		for _, item := range menu.Items {
-			createdAt, _ := time.Parse(time.RFC3339, item.CreatedAt)
-			updatedAt, _ := time.Parse(time.RFC3339, item.UpdatedAt)
-
-			var targetRef *models.TargetRef
-			if item.TargetRef != nil {
-				ref := models.TargetRef{
-					Kind: models.TargetRefKind(item.TargetRef.Kind),
-					Name: item.TargetRef.Name,
-				}
-				targetRef = &ref
-			}
-
-			newItem := models.MenuItem{
-				ID:        item.ID,
-				MenuID:    newMenuID,
-				Name:      item.Name,
-				URL:       item.URL,
-				Priority:  item.Priority,
-				TargetRef: targetRef,
-				CreatedAt: createdAt,
-				UpdatedAt: updatedAt,
-			}
-			if err := s.db.Create(&newItem).Error; err != nil {
-				return fmt.Errorf("failed to create menu item %s: %w", item.Name, err)
-			}
-			itemIDMap[item.ID] = newItem.ID
-		}
-
-		for _, item := range menu.Items {
-			if item.ParentID != nil {
-				newItemID := itemIDMap[item.ID]
-				newParentID := itemIDMap[*item.ParentID]
-				s.db.Model(&models.MenuItem{}).Where("id = ?", newItemID).Update("parent_id", newParentID)
-			}
 		}
 	}
-
 	return nil
 }
 
-func (s *RestoreService) restoreSettings(settings []SettingBackup) error {
-	for _, setting := range settings {
-		var existing models.Setting
-		result := s.db.Where("`key` = ?", setting.Key).First(&existing)
+func (s *RestoreService) convertToMenuItems(items []MenuItemBackup) []core.MenuItem {
+	if len(items) == 0 {
+		return nil
+	}
+	menuItems := make([]core.MenuItem, len(items))
+	for i, item := range items {
+		menuItems[i] = core.MenuItem{
+			Name:        item.Name,
+			DisplayName: item.DisplayName,
+			Href:        item.Href,
+			Target:      item.Target,
+			Priority:    item.Priority,
+			Children:    s.convertToMenuItems(item.Children),
+		}
+	}
+	return menuItems
+}
 
-		createdAt, _ := time.Parse(time.RFC3339, setting.CreatedAt)
-		updatedAt, _ := time.Parse(time.RFC3339, setting.UpdatedAt)
+func (s *RestoreService) restoreConfigMaps(ctx context.Context, configMaps []ConfigMapBackup) error {
+	for _, cm := range configMaps {
+		existing := &settings.ConfigMap{}
+		err := s.client.Get(ctx, cm.Name, existing)
 
-		if result.Error == gorm.ErrRecordNotFound {
-			newSetting := models.Setting{
-				Key:       setting.Key,
-				Value:     setting.Value,
-				CreatedAt: createdAt,
-				UpdatedAt: updatedAt,
-			}
-			if err := s.db.Create(&newSetting).Error; err != nil {
-				return fmt.Errorf("failed to create setting %s: %w", setting.Key, err)
+		createdAt, _ := time.Parse(time.RFC3339, cm.CreatedAt)
+
+		if err != nil {
+			newCm := settings.NewConfigMap(cm.Name)
+			newCm.Data = cm.Data
+			newCm.Metadata.CreationTimestamp = createdAt
+			if err := s.client.Create(ctx, newCm); err != nil {
+				return fmt.Errorf("failed to create configMap %s: %w", cm.Name, err)
 			}
 		} else {
-			existing.Value = setting.Value
-			existing.UpdatedAt = updatedAt
-			if err := s.db.Save(&existing).Error; err != nil {
-				return fmt.Errorf("failed to update setting %s: %w", setting.Key, err)
+			existing.Data = cm.Data
+			if err := s.client.Update(ctx, existing); err != nil {
+				return fmt.Errorf("failed to update configMap %s: %w", cm.Name, err)
 			}
 		}
 	}

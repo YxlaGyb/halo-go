@@ -1,15 +1,16 @@
 package router
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
 	"sync"
 
-	"openolah/internal/models"
+	"openolah/internal/extension/content"
+	"openolah/internal/extension/resource"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
 
 type Theme struct {
@@ -66,8 +67,8 @@ type ThemeRouter struct {
 		CompileTemplate(themeName string, templatePath string) (interface{}, error)
 		ReloadTheme(themeName string) error
 	}
-	db *gorm.DB
-	mu sync.RWMutex
+	client resource.ExtensionClient
+	mu     sync.RWMutex
 }
 
 func NewThemeRouter(engine *gin.Engine, themeManager interface {
@@ -81,12 +82,12 @@ func NewThemeRouter(engine *gin.Engine, themeManager interface {
 	ListTemplates(themeName string) ([]string, error)
 	CompileTemplate(themeName string, templatePath string) (interface{}, error)
 	ReloadTheme(themeName string) error
-}, db *gorm.DB) *ThemeRouter {
+}, client resource.ExtensionClient) *ThemeRouter {
 	return &ThemeRouter{
 		engine:         engine,
 		themeManager:   themeManager,
 		templateEngine: templateEngine,
-		db:             db,
+		client:         client,
 	}
 }
 
@@ -116,27 +117,37 @@ func (tr *ThemeRouter) handleHome(c *gin.Context) {
 	page := c.DefaultQuery("page", "1")
 	pageSize := 10
 
-	var posts []models.Post
-	var total int64
+	postGVK := resource.GroupVersionKind{
+		Group:   content.PostGroup,
+		Version: content.PostVersion,
+		Kind:    content.PostKind,
+	}
 
-	query := tr.db.Model(&models.Post{}).Where("status = ?", "PUBLISHED")
-	query.Count(&total)
+	opts := resource.ListOptions{
+		Page:     parseInt(page, 1),
+		PageSize: pageSize,
+		Labels: map[string]string{
+			content.PostLabelPublished: "true",
+		},
+		SortBy:   "creationTimestamp",
+		SortDesc: true,
+	}
 
-	offset := (parseInt(page, 1) - 1) * pageSize
-	if err := query.Preload("Categories").Preload("Tags").
-		Order("created_at DESC").
-		Limit(pageSize).
-		Offset(offset).
-		Find(&posts).Error; err != nil {
+	extensions, err := tr.client.List(context.Background(), postGVK, opts)
+	if err != nil {
 		c.String(http.StatusInternalServerError, "Failed to load posts")
 		return
 	}
 
-	var site SiteData
-	tr.db.Where("key = ?", "site_title").First(&site)
-	if site.Title == "" {
-		site.Title = "Openolah"
+	posts := make([]*content.Post, 0, len(extensions))
+	for _, ext := range extensions {
+		if post, ok := ext.(*content.Post); ok {
+			posts = append(posts, post)
+		}
 	}
+
+	var site SiteData
+	site.Title = "Openolah"
 
 	data := PageData{
 		Site:  site,
@@ -155,19 +166,39 @@ func (tr *ThemeRouter) handlePost(c *gin.Context) {
 		return
 	}
 
-	var post models.Post
-	if err := tr.db.Where("slug = ? AND status = ?", slug, "PUBLISHED").Preload("Categories").Preload("Tags").First(&post).Error; err != nil {
+	postGVK := resource.GroupVersionKind{
+		Group:   content.PostGroup,
+		Version: content.PostVersion,
+		Kind:    content.PostKind,
+	}
+
+	opts := resource.ListOptions{
+		Labels: map[string]string{
+			content.PostLabelPublished: "true",
+		},
+	}
+
+	extensions, err := tr.client.List(context.Background(), postGVK, opts)
+	if err != nil {
 		c.String(http.StatusNotFound, "Post not found")
 		return
 	}
 
-	tr.db.Model(&post).Update("visits", gorm.Expr("visits + ?", 1))
+	var post *content.Post
+	for _, ext := range extensions {
+		if p, ok := ext.(*content.Post); ok && p.Spec.Slug == slug {
+			post = p
+			break
+		}
+	}
+
+	if post == nil {
+		c.String(http.StatusNotFound, "Post not found")
+		return
+	}
 
 	var site SiteData
-	tr.db.Where("key = ?", "site_title").First(&site)
-	if site.Title == "" {
-		site.Title = "Openolah"
-	}
+	site.Title = "Openolah"
 
 	data := PageData{
 		Site: site,
@@ -186,17 +217,39 @@ func (tr *ThemeRouter) handlePage(c *gin.Context) {
 		return
 	}
 
-	var page models.Page
-	if err := tr.db.Where("slug = ? AND status = ?", slug, "PUBLISHED").First(&page).Error; err != nil {
+	pageGVK := resource.GroupVersionKind{
+		Group:   content.SinglePageGroup,
+		Version: content.SinglePageVersion,
+		Kind:    content.SinglePageKind,
+	}
+
+	opts := resource.ListOptions{
+		Labels: map[string]string{
+			content.PostLabelPublished: "true",
+		},
+	}
+
+	extensions, err := tr.client.List(context.Background(), pageGVK, opts)
+	if err != nil {
+		c.String(http.StatusNotFound, "Page not found")
+		return
+	}
+
+	var page *content.SinglePage
+	for _, ext := range extensions {
+		if p, ok := ext.(*content.SinglePage); ok && p.Spec.Slug == slug {
+			page = p
+			break
+		}
+	}
+
+	if page == nil {
 		c.String(http.StatusNotFound, "Page not found")
 		return
 	}
 
 	var site SiteData
-	tr.db.Where("key = ?", "site_title").First(&site)
-	if site.Title == "" {
-		site.Title = "Openolah"
-	}
+	site.Title = "Openolah"
 
 	data := PageData{
 		Site: site,
@@ -215,8 +268,28 @@ func (tr *ThemeRouter) handleCategory(c *gin.Context) {
 		return
 	}
 
-	var category models.Category
-	if err := tr.db.Where("slug = ?", slug).First(&category).Error; err != nil {
+	categoryGVK := resource.GroupVersionKind{
+		Group:   content.CategoryGroup,
+		Version: content.CategoryVersion,
+		Kind:    content.CategoryKind,
+	}
+
+	opts := resource.ListOptions{}
+	extensions, err := tr.client.List(context.Background(), categoryGVK, opts)
+	if err != nil {
+		c.String(http.StatusNotFound, "Category not found")
+		return
+	}
+
+	var category *content.Category
+	for _, ext := range extensions {
+		if cat, ok := ext.(*content.Category); ok && cat.Spec.Slug == slug {
+			category = cat
+			break
+		}
+	}
+
+	if category == nil {
 		c.String(http.StatusNotFound, "Category not found")
 		return
 	}
@@ -224,31 +297,42 @@ func (tr *ThemeRouter) handleCategory(c *gin.Context) {
 	page := c.DefaultQuery("page", "1")
 	pageSize := 10
 
-	var posts []models.Post
-	var total int64
+	postGVK := resource.GroupVersionKind{
+		Group:   content.PostGroup,
+		Version: content.PostVersion,
+		Kind:    content.PostKind,
+	}
 
-	query := tr.db.Model(&models.Post{}).
-		Where("status = ?", "PUBLISHED").
-		Joins("JOIN post_categories ON posts.id = post_categories.post_id").
-		Where("post_categories.category_id = ?", category.ID)
+	postOpts := resource.ListOptions{
+		Page:     parseInt(page, 1),
+		PageSize: pageSize,
+		Labels: map[string]string{
+			content.PostLabelPublished: "true",
+		},
+		SortBy:   "creationTimestamp",
+		SortDesc: true,
+	}
 
-	query.Count(&total)
-
-	offset := (parseInt(page, 1) - 1) * pageSize
-	if err := query.Preload("Categories").Preload("Tags").
-		Order("created_at DESC").
-		Limit(pageSize).
-		Offset(offset).
-		Find(&posts).Error; err != nil {
+	postExtensions, err := tr.client.List(context.Background(), postGVK, postOpts)
+	if err != nil {
 		c.String(http.StatusInternalServerError, "Failed to load posts")
 		return
 	}
 
-	var site SiteData
-	tr.db.Where("key = ?", "site_title").First(&site)
-	if site.Title == "" {
-		site.Title = "Openolah"
+	posts := make([]*content.Post, 0)
+	for _, ext := range postExtensions {
+		if post, ok := ext.(*content.Post); ok {
+			for _, catName := range post.Spec.Categories {
+				if catName == category.Metadata.Name {
+					posts = append(posts, post)
+					break
+				}
+			}
+		}
 	}
+
+	var site SiteData
+	site.Title = "Openolah"
 
 	data := PageData{
 		Site:  site,
@@ -267,8 +351,28 @@ func (tr *ThemeRouter) handleTag(c *gin.Context) {
 		return
 	}
 
-	var tag models.Tag
-	if err := tr.db.Where("slug = ?", slug).First(&tag).Error; err != nil {
+	tagGVK := resource.GroupVersionKind{
+		Group:   content.TagGroup,
+		Version: content.TagVersion,
+		Kind:    content.TagKind,
+	}
+
+	opts := resource.ListOptions{}
+	extensions, err := tr.client.List(context.Background(), tagGVK, opts)
+	if err != nil {
+		c.String(http.StatusNotFound, "Tag not found")
+		return
+	}
+
+	var tag *content.Tag
+	for _, ext := range extensions {
+		if t, ok := ext.(*content.Tag); ok && t.Spec.Slug == slug {
+			tag = t
+			break
+		}
+	}
+
+	if tag == nil {
 		c.String(http.StatusNotFound, "Tag not found")
 		return
 	}
@@ -276,31 +380,42 @@ func (tr *ThemeRouter) handleTag(c *gin.Context) {
 	page := c.DefaultQuery("page", "1")
 	pageSize := 10
 
-	var posts []models.Post
-	var total int64
+	postGVK := resource.GroupVersionKind{
+		Group:   content.PostGroup,
+		Version: content.PostVersion,
+		Kind:    content.PostKind,
+	}
 
-	query := tr.db.Model(&models.Post{}).
-		Where("status = ?", "PUBLISHED").
-		Joins("JOIN post_tags ON posts.id = post_tags.post_id").
-		Where("post_tags.tag_id = ?", tag.ID)
+	postOpts := resource.ListOptions{
+		Page:     parseInt(page, 1),
+		PageSize: pageSize,
+		Labels: map[string]string{
+			content.PostLabelPublished: "true",
+		},
+		SortBy:   "creationTimestamp",
+		SortDesc: true,
+	}
 
-	query.Count(&total)
-
-	offset := (parseInt(page, 1) - 1) * pageSize
-	if err := query.Preload("Categories").Preload("Tags").
-		Order("created_at DESC").
-		Limit(pageSize).
-		Offset(offset).
-		Find(&posts).Error; err != nil {
+	postExtensions, err := tr.client.List(context.Background(), postGVK, postOpts)
+	if err != nil {
 		c.String(http.StatusInternalServerError, "Failed to load posts")
 		return
 	}
 
-	var site SiteData
-	tr.db.Where("key = ?", "site_title").First(&site)
-	if site.Title == "" {
-		site.Title = "Openolah"
+	posts := make([]*content.Post, 0)
+	for _, ext := range postExtensions {
+		if post, ok := ext.(*content.Post); ok {
+			for _, tagName := range post.Spec.Tags {
+				if tagName == tag.Metadata.Name {
+					posts = append(posts, post)
+					break
+				}
+			}
+		}
 	}
+
+	var site SiteData
+	site.Title = "Openolah"
 
 	data := PageData{
 		Site:  site,
@@ -317,19 +432,35 @@ func (tr *ThemeRouter) handleArchives(c *gin.Context) {
 		return
 	}
 
-	var posts []models.Post
-	if err := tr.db.Where("status = ?", "PUBLISHED").
-		Order("created_at DESC").
-		Find(&posts).Error; err != nil {
+	postGVK := resource.GroupVersionKind{
+		Group:   content.PostGroup,
+		Version: content.PostVersion,
+		Kind:    content.PostKind,
+	}
+
+	opts := resource.ListOptions{
+		Labels: map[string]string{
+			content.PostLabelPublished: "true",
+		},
+		SortBy:   "creationTimestamp",
+		SortDesc: true,
+	}
+
+	extensions, err := tr.client.List(context.Background(), postGVK, opts)
+	if err != nil {
 		c.String(http.StatusInternalServerError, "Failed to load posts")
 		return
 	}
 
-	var site SiteData
-	tr.db.Where("key = ?", "site_title").First(&site)
-	if site.Title == "" {
-		site.Title = "Openolah"
+	posts := make([]*content.Post, 0, len(extensions))
+	for _, ext := range extensions {
+		if post, ok := ext.(*content.Post); ok {
+			posts = append(posts, post)
+		}
 	}
+
+	var site SiteData
+	site.Title = "Openolah"
 
 	data := PageData{
 		Site:  site,

@@ -5,14 +5,13 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 
-	"openolah/internal/models"
+	"openolah/internal/extension/settings"
 )
 
 const userPreferencePrefix = "user-preferences-"
 
-func GetUserPreference(db *gorm.DB) gin.HandlerFunc {
+func GetUserPreference() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		group := c.Param("group")
 		username, exists := c.Get("username")
@@ -21,23 +20,18 @@ func GetUserPreference(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 
-		var configMap models.ConfigMap
-		err := db.Where("name = ?", userPreferencePrefix+username.(string)).First(&configMap).Error
+		cm, err := getConfigMap(c.Request.Context(), userPreferencePrefix+username.(string))
 		if err != nil {
-			if err == gorm.ErrRecordNotFound {
-				c.JSON(http.StatusOK, nil)
-				return
-			}
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-
-		if configMap.Data == nil {
 			c.JSON(http.StatusOK, nil)
 			return
 		}
 
-		data, ok := configMap.Data[group]
+		if cm.Data == nil {
+			c.JSON(http.StatusOK, nil)
+			return
+		}
+
+		data, ok := cm.Data[group]
 		if !ok {
 			c.JSON(http.StatusOK, nil)
 			return
@@ -53,7 +47,7 @@ func GetUserPreference(db *gorm.DB) gin.HandlerFunc {
 	}
 }
 
-func UpdateUserPreference(db *gorm.DB) gin.HandlerFunc {
+func UpdateUserPreference() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		group := c.Param("group")
 		username, exists := c.Get("username")
@@ -74,33 +68,20 @@ func UpdateUserPreference(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 
-		var configMap models.ConfigMap
-		err = db.Where("name = ?", userPreferencePrefix+username.(string)).First(&configMap).Error
+		name := userPreferencePrefix + username.(string)
+		cm, err := getConfigMap(c.Request.Context(), name)
 		if err != nil {
-			if err == gorm.ErrRecordNotFound {
-				configMap = models.ConfigMap{
-					Name: userPreferencePrefix + username.(string),
-					Data: make(map[string]string),
-				}
-			} else {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-				return
-			}
+			cm = settings.NewConfigMap(name)
+			cm.Data = make(map[string]string)
 		}
 
-		if configMap.Data == nil {
-			configMap.Data = make(map[string]string)
+		if cm.Data == nil {
+			cm.Data = make(map[string]string)
 		}
 
-		configMap.Data[group] = string(jsonData)
+		cm.Data[group] = string(jsonData)
 
-		if configMap.ID == 0 {
-			err = db.Create(&configMap).Error
-		} else {
-			err = db.Save(&configMap).Error
-		}
-
-		if err != nil {
+		if err := updateExtension(c.Request.Context(), cm); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}

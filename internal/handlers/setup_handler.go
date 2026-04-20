@@ -8,12 +8,14 @@ import (
 	"os"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
 	"openolah/configs"
-	"openolah/internal/installer"
-	"openolah/internal/models"
+	"openolah/internal/extension/resource"
+	"openolah/internal/extension/scheme"
+	"openolah/internal/extension/security"
 	"openolah/internal/setup"
 	dbpkg "openolah/pkg/db"
 )
@@ -21,10 +23,10 @@ import (
 type SetupStep string
 
 const (
-	SetupStepDatabase   SetupStep = "database"
-	SetupStepSite       SetupStep = "site"
-	SetupStepAdmin      SetupStep = "admin"
-	SetupStepComplete   SetupStep = "complete"
+	SetupStepDatabase SetupStep = "database"
+	SetupStepSite     SetupStep = "site"
+	SetupStepAdmin    SetupStep = "admin"
+	SetupStepComplete SetupStep = "complete"
 )
 
 type SetupRequest struct {
@@ -47,21 +49,11 @@ type DatabaseTestRequest struct {
 	SSLMode  string `json:"sslmode"`
 }
 
-type ExtendedSetupRequest struct {
-	Language    string              `json:"language"`
-	ExternalUrl string              `json:"externalUrl"`
-	SiteTitle   string              `json:"siteTitle"`
-	Username    string              `json:"username"`
-	Email       string              `json:"email"`
-	Password    string              `json:"password"`
-	Database    DatabaseTestRequest `json:"database"`
-}
-
 type SetupState struct {
-	CurrentStep SetupStep `json:"current_step"`
+	CurrentStep SetupStep           `json:"current_step"`
 	Database    *DatabaseTestRequest `json:"database,omitempty"`
-	Site        *SiteConfig `json:"site,omitempty"`
-	Admin       *AdminConfig `json:"admin,omitempty"`
+	Site        *SiteConfig         `json:"site,omitempty"`
+	Admin       *AdminConfig        `json:"admin,omitempty"`
 }
 
 type SiteConfig struct {
@@ -114,32 +106,27 @@ func SetupHandler(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 
-		user := models.User{
-			Username: req.Username,
-			Email:    req.Email,
-			Password: string(hashedPassword),
-			Nickname: req.Username,
-			Role:     "super-admin",
+		name := uuid.New().String()
+		spec := security.UserSpec{
+			DisplayName: req.Username,
+			Email:       req.Email,
+			Password:    string(hashedPassword),
 		}
 
-		if err := db.Create(&user).Error; err != nil {
+		user := security.NewUser(name)
+		user.Spec = spec
+		user.Metadata.Labels["username"] = req.Username
+		user.Metadata.Labels["role"] = "super-admin"
+
+		if err := createExtension(c.Request.Context(), user); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create user"})
 			return
 		}
 
-		settings := []models.Setting{
-			{Key: "site_title", Value: req.SiteTitle},
-			{Key: "site_description", Value: "A modern blog powered by OpenOlah"},
-			{Key: "external_url", Value: req.ExternalUrl},
-			{Key: "language", Value: req.Language},
-		}
-
-		for _, setting := range settings {
-			if err := db.Create(&setting).Error; err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save settings"})
-				return
-			}
-		}
+		updateSettingRecord(c.Request.Context(), "site_title", req.SiteTitle)
+		updateSettingRecord(c.Request.Context(), "site_description", "A modern blog powered by OpenOlah")
+		updateSettingRecord(c.Request.Context(), "external_url", req.ExternalUrl)
+		updateSettingRecord(c.Request.Context(), "language", req.Language)
 
 		if err := setup.GetSetupState().MarkInitialized(); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to mark as initialized"})
@@ -200,104 +187,6 @@ func TestDatabaseConnection(c *gin.Context) {
 	})
 }
 
-func ExtendedSetupHandler() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if setup.IsInitialized() {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "System already initialized"})
-			return
-		}
-
-		var req ExtendedSetupRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-
-		if req.Username == "" || req.Password == "" || req.Email == "" || req.SiteTitle == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "All fields are required"})
-			return
-		}
-
-		dbConfig := dbpkg.DatabaseConfig{
-			Type:     req.Database.Type,
-			Host:     req.Database.Host,
-			Port:     req.Database.Port,
-			Username: req.Database.Username,
-			Password: req.Database.Password,
-			Database: req.Database.Database,
-			FilePath: req.Database.Path,
-			SSLMode:  req.Database.SSLMode,
-		}
-
-		if dbConfig.Type == "" {
-			dbConfig.Type = "sqlite"
-			dbConfig.FilePath = "./data/openolah.db"
-		}
-
-		connector, err := dbpkg.NewDatabaseConnector(dbConfig)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid database configuration: " + err.Error()})
-			return
-		}
-
-		if err := connector.CreateDatabase(); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create database: " + err.Error()})
-			return
-		}
-
-		database, err := connector.Connect()
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to connect to database: " + err.Error()})
-			return
-		}
-
-		if err := models.AutoMigrate(database); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to migrate database: " + err.Error()})
-			return
-		}
-
-		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to hash password"})
-			return
-		}
-
-		user := models.User{
-			Username: req.Username,
-			Email:    req.Email,
-			Password: string(hashedPassword),
-			Nickname: req.Username,
-			Role:     "super-admin",
-		}
-
-		if err := database.Create(&user).Error; err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create user"})
-			return
-		}
-
-		settings := []models.Setting{
-			{Key: "site_title", Value: req.SiteTitle},
-			{Key: "site_description", Value: "A modern blog powered by OpenOlah"},
-			{Key: "external_url", Value: req.ExternalUrl},
-			{Key: "language", Value: req.Language},
-		}
-
-		for _, setting := range settings {
-			if err := database.Create(&setting).Error; err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save settings"})
-				return
-			}
-		}
-
-		if err := setup.GetSetupState().MarkInitialized(); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to mark as initialized"})
-			return
-		}
-
-		c.JSON(http.StatusOK, gin.H{"message": "Setup completed successfully"})
-	}
-}
-
 func MultiStepSetupHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if setup.IsInitialized() {
@@ -344,7 +233,7 @@ func MultiStepSetupHandler() gin.HandlerFunc {
 			c.JSON(http.StatusOK, response)
 
 		case SetupStepComplete:
-			response, err := handleCompleteStep(state)
+			response, err := handleCompleteStep(state, c.Request.Context())
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
@@ -360,16 +249,6 @@ func MultiStepSetupHandler() gin.HandlerFunc {
 func handleDatabaseStep(c *gin.Context, dbReq *DatabaseTestRequest, state *SetupState) (*SetupStepResponse, error) {
 	if dbReq == nil {
 		return nil, fmt.Errorf("database configuration is required")
-	}
-
-	if dbReq.Type == "" {
-		return nil, fmt.Errorf("database type is required")
-	}
-
-	if dbReq.Type != "sqlite" {
-		if dbReq.Host == "" || dbReq.Database == "" {
-			return nil, fmt.Errorf("database host and database name are required")
-		}
 	}
 
 	config := dbpkg.DatabaseConfig{
@@ -433,8 +312,6 @@ func handleSiteStep(siteReq *SiteConfig, state *SetupState) (*SetupStepResponse,
 		return nil, fmt.Errorf("failed to save setup state: %w", err)
 	}
 
-	log.Printf("[Setup] Site configuration validated: title=%s", siteReq.SiteTitle)
-
 	return &SetupStepResponse{
 		Success:    true,
 		Message:    "Site configuration validated successfully",
@@ -452,22 +329,12 @@ func handleAdminStep(adminReq *AdminConfig, state *SetupState) (*SetupStepRespon
 		return nil, fmt.Errorf("username, password and email are required")
 	}
 
-	if len(adminReq.Username) < 4 {
-		return nil, fmt.Errorf("username must be at least 4 characters")
-	}
-
-	if len(adminReq.Password) < 5 {
-		return nil, fmt.Errorf("password must be at least 5 characters")
-	}
-
 	state.Admin = adminReq
 	state.CurrentStep = SetupStepComplete
 
 	if err := saveSetupState(state); err != nil {
 		return nil, fmt.Errorf("failed to save setup state: %w", err)
 	}
-
-	log.Printf("[Setup] Admin configuration validated: username=%s", adminReq.Username)
 
 	return &SetupStepResponse{
 		Success:    true,
@@ -477,7 +344,7 @@ func handleAdminStep(adminReq *AdminConfig, state *SetupState) (*SetupStepRespon
 	}, nil
 }
 
-func handleCompleteStep(state *SetupState) (*SetupStepResponse, error) {
+func handleCompleteStep(state *SetupState, ctx interface{}) (*SetupStepResponse, error) {
 	if state.Database == nil || state.Site == nil || state.Admin == nil {
 		return nil, fmt.Errorf("incomplete setup state")
 	}
@@ -499,7 +366,6 @@ func handleCompleteStep(state *SetupState) (*SetupStepResponse, error) {
 		dbConfig.FilePath = "./data/openolah.db"
 	}
 
-	log.Printf("[Setup] Step 1: Creating database...")
 	connector, err := dbpkg.NewDatabaseConnector(dbConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create database connector: %w", err)
@@ -514,49 +380,40 @@ func handleCompleteStep(state *SetupState) (*SetupStepResponse, error) {
 		return nil, fmt.Errorf("failed to connect to database: %w", err)
 	}
 
-	log.Printf("[Setup] Step 2: Running database migrations...")
-	if err := models.AutoMigrate(database); err != nil {
+	if err := database.AutoMigrate(&resource.ExtensionStoreRecord{}); err != nil {
 		return nil, fmt.Errorf("failed to migrate database: %w", err)
 	}
 
-	log.Printf("[Setup] Step 3: Creating admin user...")
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(state.Admin.Password), bcrypt.DefaultCost)
 	if err != nil {
 		return nil, fmt.Errorf("failed to hash password: %w", err)
 	}
 
-	user := models.User{
-		Username: state.Admin.Username,
-		Email:    state.Admin.Email,
-		Password: string(hashedPassword),
-		Nickname: state.Admin.Username,
-		Role:     "super-admin",
+	name := uuid.New().String()
+	spec := security.UserSpec{
+		DisplayName: state.Admin.Username,
+		Email:       state.Admin.Email,
+		Password:    string(hashedPassword),
 	}
 
-	if err := database.Create(&user).Error; err != nil {
+	user := security.NewUser(name)
+	user.Spec = spec
+	user.Metadata.Labels["username"] = state.Admin.Username
+	user.Metadata.Labels["role"] = "super-admin"
+
+	schemeMgr := scheme.NewDefaultSchemeManager()
+	extStore := resource.NewPostgresExtensionStore(database, schemeMgr)
+	extClient := resource.NewExtensionClient(extStore, schemeMgr)
+
+	if err := extClient.Create(nil, user); err != nil {
 		return nil, fmt.Errorf("failed to create user: %w", err)
 	}
 
-	log.Printf("[Setup] Step 4: Saving site settings...")
-	settings := []models.Setting{
-		{Key: "site_title", Value: state.Site.SiteTitle},
-		{Key: "site_description", Value: "A modern blog powered by OpenOlah"},
-		{Key: "external_url", Value: state.Site.ExternalUrl},
-		{Key: "language", Value: state.Site.Language},
-	}
+	updateSettingRecord(nil, "site_title", state.Site.SiteTitle)
+	updateSettingRecord(nil, "site_description", "A modern blog powered by OpenOlah")
+	updateSettingRecord(nil, "external_url", state.Site.ExternalUrl)
+	updateSettingRecord(nil, "language", state.Site.Language)
 
-	for _, setting := range settings {
-		if err := database.Create(&setting).Error; err != nil {
-			return nil, fmt.Errorf("failed to save setting %s: %w", setting.Key, err)
-		}
-	}
-
-	log.Printf("[Setup] Step 5: Loading initial data...")
-	if err := loadInitialData(database, state.Admin.Username); err != nil {
-		return nil, fmt.Errorf("failed to load initial data: %w", err)
-	}
-
-	log.Printf("[Setup] Step 6: Generating configuration file...")
 	configGenerator := configs.NewConfigGenerator("./data/application.yaml")
 	config := &configs.Config{
 		Database: configs.DatabaseConfig{
@@ -586,14 +443,11 @@ func handleCompleteStep(state *SetupState) (*SetupStepResponse, error) {
 		return nil, fmt.Errorf("failed to generate config: %w", err)
 	}
 
-	log.Printf("[Setup] Step 7: Marking system as initialized...")
 	if err := setup.GetSetupState().MarkInitialized(); err != nil {
 		return nil, fmt.Errorf("failed to mark as initialized: %w", err)
 	}
 
-	if err := clearSetupState(); err != nil {
-		log.Printf("[Setup] Warning: failed to clear setup state: %v", err)
-	}
+	clearSetupState()
 
 	log.Println("[Setup] Installation completed successfully!")
 
@@ -602,24 +456,6 @@ func handleCompleteStep(state *SetupState) (*SetupStepResponse, error) {
 		Message:    "Installation completed successfully",
 		SetupState: *state,
 	}, nil
-}
-
-func loadInitialData(db *gorm.DB, username string) error {
-	initialDataPath := "./resources/initial-data.yaml"
-	
-	data, err := os.ReadFile(initialDataPath)
-	if err != nil {
-		log.Printf("[Setup] Warning: failed to read initial data file: %v, skipping initial data loading", err)
-		return nil
-	}
-
-	loader := installer.NewDataLoader(db, username)
-	if err := loader.LoadFromYAML(data); err != nil {
-		return fmt.Errorf("failed to load initial data: %w", err)
-	}
-
-	log.Printf("[Setup] Initial data loaded successfully")
-	return nil
 }
 
 func loadSetupState() (*SetupState, error) {
@@ -672,4 +508,68 @@ func GetSetupState(c *gin.Context) {
 		"currentStep":   state.CurrentStep,
 		"setupState":    state,
 	})
+}
+
+func ExtendedSetupHandler() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if setup.IsInitialized() {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "System already initialized"})
+			return
+		}
+
+		var req struct {
+			Username    string `json:"username"`
+			Password    string `json:"password"`
+			Email       string `json:"email"`
+			SiteTitle   string `json:"siteTitle"`
+			Language    string `json:"language"`
+			ExternalUrl string `json:"externalUrl"`
+		}
+
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
+		if req.Username == "" || req.Password == "" || req.Email == "" || req.SiteTitle == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "All fields are required"})
+			return
+		}
+
+		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to hash password"})
+			return
+		}
+
+		name := uuid.New().String()
+		user := security.NewUser(name)
+		user.Spec = security.UserSpec{
+			DisplayName: req.Username,
+			Email:       req.Email,
+			Password:    string(hashedPassword),
+		}
+		user.Metadata.Labels["username"] = req.Username
+		user.Metadata.Labels["role"] = "super-admin"
+
+		if err := createExtension(c.Request.Context(), user); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create user"})
+			return
+		}
+
+		updateSettingRecord(c.Request.Context(), "site_title", req.SiteTitle)
+		updateSettingRecord(c.Request.Context(), "site_description", "A modern blog powered by OpenOlah")
+		updateSettingRecord(c.Request.Context(), "external_url", req.ExternalUrl)
+		updateSettingRecord(c.Request.Context(), "language", req.Language)
+
+		if err := setup.GetSetupState().MarkInitialized(); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to mark as initialized"})
+			return
+		}
+
+		c.JSON(http.StatusOK, gin.H{
+			"success": true,
+			"message": "Setup completed successfully",
+		})
+	}
 }

@@ -1,131 +1,126 @@
 package backup
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
 
-	"gorm.io/gorm"
-
-	"openolah/internal/models"
+	"openolah/internal/extension/content"
+	"openolah/internal/extension/core"
+	"openolah/internal/extension/resource"
+	"openolah/internal/extension/security"
+	"openolah/internal/extension/settings"
 )
 
 type BackupData struct {
-	Version     string    `json:"version"`
-	Timestamp   time.Time `json:"timestamp"`
-	Users       []UserBackup      `json:"users"`
-	Posts       []PostBackup      `json:"posts"`
-	Pages       []PageBackup      `json:"pages"`
-	Categories  []CategoryBackup  `json:"categories"`
-	Tags        []TagBackup       `json:"tags"`
-	Menus       []MenuBackup      `json:"menus"`
-	Settings    []SettingBackup   `json:"settings"`
+	Version     string          `json:"version"`
+	Timestamp   time.Time       `json:"timestamp"`
+	Users       []UserBackup    `json:"users"`
+	Posts       []PostBackup    `json:"posts"`
+	Pages       []PageBackup    `json:"pages"`
+	Categories  []CategoryBackup `json:"categories"`
+	Tags        []TagBackup     `json:"tags"`
+	Menus       []MenuBackup    `json:"menus"`
+	ConfigMaps  []ConfigMapBackup `json:"configMaps"`
 }
 
 type UserBackup struct {
-	ID          uint   `json:"id"`
-	Username    string `json:"username"`
+	Name        string `json:"name"`
+	DisplayName string `json:"displayName"`
 	Email       string `json:"email"`
-	Nickname    string `json:"nickname"`
-	Role        string `json:"role"`
+	Phone       string `json:"phone"`
 	Avatar      string `json:"avatar"`
-	Description string `json:"description"`
-	CreatedAt   string `json:"created_at"`
-	UpdatedAt   string `json:"updated_at"`
+	Bio         string `json:"bio"`
+	Disabled    bool   `json:"disabled"`
+	CreatedAt   string `json:"createdAt"`
 }
 
 type PostBackup struct {
-	ID              uint     `json:"id"`
-	Title           string   `json:"title"`
-	Slug            string   `json:"slug"`
-	Content         string   `json:"content"`
-	Status          string   `json:"status"`
-	WordCount       int      `json:"word_count"`
-	IsTop           bool     `json:"is_top"`
-	UserID          uint     `json:"user_id"`
-	Thumbnail       string   `json:"thumbnail"`
-	Summary         string   `json:"summary"`
-	Visits          int64    `json:"visits"`
-	CategoryIDs     []uint   `json:"category_ids"`
-	TagIDs          []uint   `json:"tag_ids"`
-	CreatedAt       string   `json:"created_at"`
-	UpdatedAt       string   `json:"updated_at"`
+	Name           string   `json:"name"`
+	Title          string   `json:"title"`
+	Slug           string   `json:"slug"`
+	ReleaseSnapshot string  `json:"releaseSnapshot,omitempty"`
+	HeadSnapshot   string   `json:"headSnapshot,omitempty"`
+	Owner          string   `json:"owner,omitempty"`
+	Cover          string   `json:"cover,omitempty"`
+	Publish        bool     `json:"publish"`
+	Pinned         bool     `json:"pinned"`
+	AllowComment   bool     `json:"allowComment"`
+	Visible        string   `json:"visible"`
+	Excerpt        string   `json:"excerpt,omitempty"`
+	Categories     []string `json:"categories,omitempty"`
+	Tags           []string `json:"tags,omitempty"`
+	CreatedAt      string   `json:"createdAt"`
 }
 
 type PageBackup struct {
-	ID        uint   `json:"id"`
-	Title     string `json:"title"`
-	Slug      string `json:"slug"`
-	Content   string `json:"content"`
-	Status    string `json:"status"`
-	UserID    uint   `json:"user_id"`
-	Thumbnail string `json:"thumbnail"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	Name           string `json:"name"`
+	Title          string `json:"title"`
+	Slug           string `json:"slug"`
+	ReleaseSnapshot string `json:"releaseSnapshot,omitempty"`
+	HeadSnapshot   string `json:"headSnapshot,omitempty"`
+	Owner          string `json:"owner,omitempty"`
+	Cover          string `json:"cover,omitempty"`
+	Publish        bool   `json:"publish"`
+	Pinned         bool   `json:"pinned"`
+	AllowComment   bool   `json:"allowComment"`
+	Visible        string `json:"visible"`
+	Excerpt        string `json:"excerpt,omitempty"`
+	CreatedAt      string `json:"createdAt"`
 }
 
 type CategoryBackup struct {
-	ID          uint   `json:"id"`
-	Name        string `json:"name"`
-	Slug        string `json:"slug"`
-	Description string `json:"description"`
-	ParentID    *uint  `json:"parent_id"`
-	Thumbnail   string `json:"thumbnail"`
-	Priority    int    `json:"priority"`
-	CreatedAt   string `json:"created_at"`
-	UpdatedAt   string `json:"updated_at"`
+	Name        string   `json:"name"`
+	DisplayName string   `json:"displayName"`
+	Slug        string   `json:"slug"`
+	Description string   `json:"description,omitempty"`
+	Cover       string   `json:"cover,omitempty"`
+	Priority    int      `json:"priority"`
+	ParentName  string   `json:"parentName,omitempty"`
+	Children    []string `json:"children,omitempty"`
+	CreatedAt   string   `json:"createdAt"`
 }
 
 type TagBackup struct {
-	ID        uint   `json:"id"`
-	Name      string `json:"name"`
-	Slug      string `json:"slug"`
-	Color     string `json:"color"`
-	Thumbnail string `json:"thumbnail"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	Name        string `json:"name"`
+	DisplayName string `json:"displayName"`
+	Slug        string `json:"slug"`
+	Color       string `json:"color,omitempty"`
+	Cover       string `json:"cover,omitempty"`
+	CreatedAt   string `json:"createdAt"`
 }
 
 type MenuBackup struct {
-	ID        uint            `json:"id"`
-	Name      string          `json:"name"`
-	Slug      string          `json:"slug"`
-	Items     []MenuItemBackup `json:"items"`
-	CreatedAt string          `json:"created_at"`
-	UpdatedAt string          `json:"updated_at"`
+	Name        string          `json:"name"`
+	DisplayName string          `json:"displayName"`
+	Items       []MenuItemBackup `json:"items,omitempty"`
+	CreatedAt   string          `json:"createdAt"`
 }
 
 type MenuItemBackup struct {
-	ID         uint            `json:"id"`
-	Name       string          `json:"name"`
-	URL        string          `json:"url"`
-	Priority   int             `json:"priority"`
-	ParentID   *uint           `json:"parent_id"`
-	TargetRef  *TargetRefBackup `json:"target_ref,omitempty"`
-	CreatedAt  string         `json:"created_at"`
-	UpdatedAt  string         `json:"updated_at"`
+	Name        string          `json:"name"`
+	DisplayName string          `json:"displayName"`
+	Href        string          `json:"href,omitempty"`
+	Target      string          `json:"target,omitempty"`
+	Priority    int             `json:"priority"`
+	Children    []MenuItemBackup `json:"children,omitempty"`
 }
 
-type TargetRefBackup struct {
-	Kind string `json:"kind"`
-	Name string `json:"name"`
-}
-
-type SettingBackup struct {
-	Key       string `json:"key"`
-	Value     string `json:"value"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+type ConfigMapBackup struct {
+	Name      string            `json:"name"`
+	Data      map[string]string `json:"data,omitempty"`
+	CreatedAt string            `json:"createdAt"`
 }
 
 type BackupService struct {
-	db *gorm.DB
+	client resource.ExtensionClient
 }
 
-func NewBackupService(db *gorm.DB) *BackupService {
-	return &BackupService{db: db}
+func NewBackupService(client resource.ExtensionClient) *BackupService {
+	return &BackupService{client: client}
 }
 
 func (s *BackupService) CreateBackup() (string, error) {
@@ -134,7 +129,7 @@ func (s *BackupService) CreateBackup() (string, error) {
 		return "", fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
-	data, err := s.exportAllData()
+	data, err := s.exportAllData(context.Background())
 	if err != nil {
 		return "", fmt.Errorf("failed to export data: %w", err)
 	}
@@ -154,232 +149,278 @@ func (s *BackupService) CreateBackup() (string, error) {
 	return filename, nil
 }
 
-func (s *BackupService) exportAllData() (*BackupData, error) {
+func (s *BackupService) exportAllData(ctx context.Context) (*BackupData, error) {
 	data := &BackupData{
-		Version:   "1.0",
+		Version:   "2.0",
 		Timestamp: time.Now(),
 	}
 
 	var err error
 
-	if data.Users, err = s.exportUsers(); err != nil {
+	if data.Users, err = s.exportUsers(ctx); err != nil {
 		return nil, fmt.Errorf("failed to export users: %w", err)
 	}
 
-	if data.Posts, err = s.exportPosts(); err != nil {
+	if data.Posts, err = s.exportPosts(ctx); err != nil {
 		return nil, fmt.Errorf("failed to export posts: %w", err)
 	}
 
-	if data.Pages, err = s.exportPages(); err != nil {
+	if data.Pages, err = s.exportPages(ctx); err != nil {
 		return nil, fmt.Errorf("failed to export pages: %w", err)
 	}
 
-	if data.Categories, err = s.exportCategories(); err != nil {
+	if data.Categories, err = s.exportCategories(ctx); err != nil {
 		return nil, fmt.Errorf("failed to export categories: %w", err)
 	}
 
-	if data.Tags, err = s.exportTags(); err != nil {
+	if data.Tags, err = s.exportTags(ctx); err != nil {
 		return nil, fmt.Errorf("failed to export tags: %w", err)
 	}
 
-	if data.Menus, err = s.exportMenus(); err != nil {
+	if data.Menus, err = s.exportMenus(ctx); err != nil {
 		return nil, fmt.Errorf("failed to export menus: %w", err)
 	}
 
-	if data.Settings, err = s.exportSettings(); err != nil {
-		return nil, fmt.Errorf("failed to export settings: %w", err)
+	if data.ConfigMaps, err = s.exportConfigMaps(ctx); err != nil {
+		return nil, fmt.Errorf("failed to export configMaps: %w", err)
 	}
 
 	return data, nil
 }
 
-func (s *BackupService) exportUsers() ([]UserBackup, error) {
-	var users []models.User
-	if err := s.db.Find(&users).Error; err != nil {
+func (s *BackupService) exportUsers(ctx context.Context) ([]UserBackup, error) {
+	gvk := resource.GroupVersionKind{
+		Group:   security.UserGroup,
+		Version: security.UserVersion,
+		Kind:    security.UserKind,
+	}
+	exts, err := s.client.List(ctx, gvk, resource.ListOptions{})
+	if err != nil {
 		return nil, err
 	}
 
-	backups := make([]UserBackup, len(users))
-	for i, user := range users {
-		backups[i] = UserBackup{
-			ID:          user.ID,
-			Username:    user.Username,
-			Email:       user.Email,
-			Nickname:    user.Nickname,
-			Role:        user.Role,
-			Avatar:      user.Avatar,
-			Description: user.Description,
-			CreatedAt:   user.CreatedAt.Format(time.RFC3339),
-			UpdatedAt:   user.UpdatedAt.Format(time.RFC3339),
+	backups := make([]UserBackup, 0, len(exts))
+	for _, ext := range exts {
+		if user, ok := ext.(*security.User); ok {
+			backups = append(backups, UserBackup{
+				Name:        user.Metadata.Name,
+				DisplayName: user.Spec.DisplayName,
+				Email:       user.Spec.Email,
+				Phone:       user.Spec.Phone,
+				Avatar:      user.Spec.Avatar,
+				Bio:         user.Spec.Bio,
+				Disabled:    user.Spec.Disabled,
+				CreatedAt:   user.Metadata.CreationTimestamp.Format(time.RFC3339),
+			})
 		}
 	}
 
 	return backups, nil
 }
 
-func (s *BackupService) exportPosts() ([]PostBackup, error) {
-	var posts []models.Post
-	if err := s.db.Preload("Categories").Preload("Tags").Find(&posts).Error; err != nil {
+func (s *BackupService) exportPosts(ctx context.Context) ([]PostBackup, error) {
+	gvk := resource.GroupVersionKind{
+		Group:   content.PostGroup,
+		Version: content.PostVersion,
+		Kind:    content.PostKind,
+	}
+	exts, err := s.client.List(ctx, gvk, resource.ListOptions{})
+	if err != nil {
 		return nil, err
 	}
 
-	backups := make([]PostBackup, len(posts))
-	for i, post := range posts {
-		categoryIDs := make([]uint, len(post.Categories))
-		for j, cat := range post.Categories {
-			categoryIDs[j] = cat.ID
-		}
-
-		tagIDs := make([]uint, len(post.Tags))
-		for j, tag := range post.Tags {
-			tagIDs[j] = tag.ID
-		}
-
-		backups[i] = PostBackup{
-			ID:              post.ID,
-			Title:           post.Title,
-			Slug:            post.Slug,
-			Content:         post.Content,
-			Status:          post.Status,
-			WordCount:       post.WordCount,
-			IsTop:           post.IsTop,
-			UserID:          post.UserID,
-			Thumbnail:       post.Thumbnail,
-			Summary:         post.Summary,
-			Visits:          post.Visits,
-			CategoryIDs:     categoryIDs,
-			TagIDs:          tagIDs,
-			CreatedAt:       post.CreatedAt.Format(time.RFC3339),
-			UpdatedAt:       post.UpdatedAt.Format(time.RFC3339),
-		}
-	}
-
-	return backups, nil
-}
-
-func (s *BackupService) exportPages() ([]PageBackup, error) {
-	var pages []models.Page
-	if err := s.db.Find(&pages).Error; err != nil {
-		return nil, err
-	}
-
-	backups := make([]PageBackup, len(pages))
-	for i, page := range pages {
-		backups[i] = PageBackup{
-			ID:        page.ID,
-			Title:     page.Title,
-			Slug:      page.Slug,
-			Content:   page.Content,
-			Status:    page.Status,
-			UserID:    page.UserID,
-			Thumbnail: page.Thumbnail,
-			CreatedAt: page.CreatedAt.Format(time.RFC3339),
-			UpdatedAt: page.UpdatedAt.Format(time.RFC3339),
-		}
-	}
-
-	return backups, nil
-}
-
-func (s *BackupService) exportCategories() ([]CategoryBackup, error) {
-	var categories []models.Category
-	if err := s.db.Find(&categories).Error; err != nil {
-		return nil, err
-	}
-
-	backups := make([]CategoryBackup, len(categories))
-	for i, cat := range categories {
-		backups[i] = CategoryBackup{
-			ID:          cat.ID,
-			Name:        cat.Name,
-			Slug:        cat.Slug,
-			Description: cat.Description,
-			ParentID:    cat.ParentID,
-			Thumbnail:   cat.Thumbnail,
-			Priority:    cat.Priority,
-			CreatedAt:   cat.CreatedAt.Format(time.RFC3339),
-			UpdatedAt:   cat.UpdatedAt.Format(time.RFC3339),
-		}
-	}
-
-	return backups, nil
-}
-
-func (s *BackupService) exportTags() ([]TagBackup, error) {
-	var tags []models.Tag
-	if err := s.db.Find(&tags).Error; err != nil {
-		return nil, err
-	}
-
-	backups := make([]TagBackup, len(tags))
-	for i, tag := range tags {
-		backups[i] = TagBackup{
-			ID:        tag.ID,
-			Name:      tag.Name,
-			Slug:      tag.Slug,
-			Color:     tag.Color,
-			Thumbnail: tag.Thumbnail,
-			CreatedAt: tag.CreatedAt.Format(time.RFC3339),
-			UpdatedAt: tag.UpdatedAt.Format(time.RFC3339),
-		}
-	}
-
-	return backups, nil
-}
-
-func (s *BackupService) exportMenus() ([]MenuBackup, error) {
-	var menus []models.Menu
-	if err := s.db.Preload("Items").Find(&menus).Error; err != nil {
-		return nil, err
-	}
-
-	backups := make([]MenuBackup, len(menus))
-	for i, menu := range menus {
-		items := make([]MenuItemBackup, len(menu.Items))
-		for j, item := range menu.Items {
-			items[j] = MenuItemBackup{
-				ID:        item.ID,
-				Name:      item.Name,
-				URL:       item.URL,
-				Priority:  item.Priority,
-				ParentID:  item.ParentID,
-				CreatedAt: item.CreatedAt.Format(time.RFC3339),
-				UpdatedAt: item.UpdatedAt.Format(time.RFC3339),
+	backups := make([]PostBackup, 0, len(exts))
+	for _, ext := range exts {
+		if post, ok := ext.(*content.Post); ok {
+			var excerpt string
+			if !post.Spec.Excerpt.AutoGenerate {
+				excerpt = post.Spec.Excerpt.Raw
 			}
-			if item.TargetRef != nil {
-				items[j].TargetRef = &TargetRefBackup{
-					Kind: string(item.TargetRef.Kind),
-					Name: item.TargetRef.Name,
-				}
-			}
-		}
-
-		backups[i] = MenuBackup{
-			ID:        menu.ID,
-			Name:      menu.Name,
-			Slug:      menu.Slug,
-			Items:     items,
-			CreatedAt: menu.CreatedAt.Format(time.RFC3339),
-			UpdatedAt: menu.UpdatedAt.Format(time.RFC3339),
+			backups = append(backups, PostBackup{
+				Name:            post.Metadata.Name,
+				Title:           post.Spec.Title,
+				Slug:            post.Spec.Slug,
+				ReleaseSnapshot: post.Spec.ReleaseSnapshot,
+				HeadSnapshot:     post.Spec.HeadSnapshot,
+				Owner:           post.Spec.Owner,
+				Cover:           post.Spec.Cover,
+				Publish:         post.Spec.Publish,
+				Pinned:          post.Spec.Pinned,
+				AllowComment:    post.Spec.AllowComment,
+				Visible:         string(post.Spec.Visible),
+				Excerpt:         excerpt,
+				Categories:      post.Spec.Categories,
+				Tags:            post.Spec.Tags,
+				CreatedAt:       post.Metadata.CreationTimestamp.Format(time.RFC3339),
+			})
 		}
 	}
 
 	return backups, nil
 }
 
-func (s *BackupService) exportSettings() ([]SettingBackup, error) {
-	var settings []models.Setting
-	if err := s.db.Find(&settings).Error; err != nil {
+func (s *BackupService) exportPages(ctx context.Context) ([]PageBackup, error) {
+	gvk := resource.GroupVersionKind{
+		Group:   content.SinglePageGroup,
+		Version: content.SinglePageVersion,
+		Kind:    content.SinglePageKind,
+	}
+	exts, err := s.client.List(ctx, gvk, resource.ListOptions{})
+	if err != nil {
 		return nil, err
 	}
 
-	backups := make([]SettingBackup, len(settings))
-	for i, setting := range settings {
-		backups[i] = SettingBackup{
-			Key:       setting.Key,
-			Value:     setting.Value,
-			CreatedAt: setting.CreatedAt.Format(time.RFC3339),
-			UpdatedAt: setting.UpdatedAt.Format(time.RFC3339),
+	backups := make([]PageBackup, 0, len(exts))
+	for _, ext := range exts {
+		if page, ok := ext.(*content.SinglePage); ok {
+			var excerpt string
+			if !page.Spec.Excerpt.AutoGenerate {
+				excerpt = page.Spec.Excerpt.Raw
+			}
+			backups = append(backups, PageBackup{
+				Name:            page.Metadata.Name,
+				Title:           page.Spec.Title,
+				Slug:            page.Spec.Slug,
+				ReleaseSnapshot: page.Spec.ReleaseSnapshot,
+				HeadSnapshot:     page.Spec.HeadSnapshot,
+				Owner:           page.Spec.Owner,
+				Cover:           page.Spec.Cover,
+				Publish:         page.Spec.Publish,
+				Pinned:          page.Spec.Pinned,
+				AllowComment:    page.Spec.AllowComment,
+				Visible:         string(page.Spec.Visible),
+				Excerpt:         excerpt,
+				CreatedAt:       page.Metadata.CreationTimestamp.Format(time.RFC3339),
+			})
+		}
+	}
+
+	return backups, nil
+}
+
+func (s *BackupService) exportCategories(ctx context.Context) ([]CategoryBackup, error) {
+	gvk := resource.GroupVersionKind{
+		Group:   content.CategoryGroup,
+		Version: content.CategoryVersion,
+		Kind:    content.CategoryKind,
+	}
+	exts, err := s.client.List(ctx, gvk, resource.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+
+	backups := make([]CategoryBackup, 0, len(exts))
+	for _, ext := range exts {
+		if cat, ok := ext.(*content.Category); ok {
+			backups = append(backups, CategoryBackup{
+				Name:        cat.Metadata.Name,
+				DisplayName: cat.Spec.DisplayName,
+				Slug:        cat.Spec.Slug,
+				Description: cat.Spec.Description,
+				Cover:       cat.Spec.Cover,
+				Priority:    cat.Spec.Priority,
+				ParentName:  cat.Spec.ParentName,
+				Children:    cat.Spec.Children,
+				CreatedAt:   cat.Metadata.CreationTimestamp.Format(time.RFC3339),
+			})
+		}
+	}
+
+	return backups, nil
+}
+
+func (s *BackupService) exportTags(ctx context.Context) ([]TagBackup, error) {
+	gvk := resource.GroupVersionKind{
+		Group:   content.TagGroup,
+		Version: content.TagVersion,
+		Kind:    content.TagKind,
+	}
+	exts, err := s.client.List(ctx, gvk, resource.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+
+	backups := make([]TagBackup, 0, len(exts))
+	for _, ext := range exts {
+		if tag, ok := ext.(*content.Tag); ok {
+			backups = append(backups, TagBackup{
+				Name:        tag.Metadata.Name,
+				DisplayName: tag.Spec.DisplayName,
+				Slug:        tag.Spec.Slug,
+				Color:       tag.Spec.Color,
+				Cover:       tag.Spec.Cover,
+				CreatedAt:   tag.Metadata.CreationTimestamp.Format(time.RFC3339),
+			})
+		}
+	}
+
+	return backups, nil
+}
+
+func (s *BackupService) exportMenus(ctx context.Context) ([]MenuBackup, error) {
+	gvk := resource.GroupVersionKind{
+		Group:   core.MenuGroup,
+		Version: core.MenuVersion,
+		Kind:    core.MenuKind,
+	}
+	exts, err := s.client.List(ctx, gvk, resource.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+
+	backups := make([]MenuBackup, 0, len(exts))
+	for _, ext := range exts {
+		if menu, ok := ext.(*core.Menu); ok {
+			items := s.convertMenuItems(menu.Spec.MenuItems)
+			backups = append(backups, MenuBackup{
+				Name:        menu.Metadata.Name,
+				DisplayName: menu.Spec.DisplayName,
+				Items:       items,
+				CreatedAt:   menu.Metadata.CreationTimestamp.Format(time.RFC3339),
+			})
+		}
+	}
+
+	return backups, nil
+}
+
+func (s *BackupService) convertMenuItems(items []core.MenuItem) []MenuItemBackup {
+	if len(items) == 0 {
+		return nil
+	}
+	backups := make([]MenuItemBackup, len(items))
+	for i, item := range items {
+		backups[i] = MenuItemBackup{
+			Name:        item.Name,
+			DisplayName: item.DisplayName,
+			Href:        item.Href,
+			Target:      item.Target,
+			Priority:    item.Priority,
+			Children:    s.convertMenuItems(item.Children),
+		}
+	}
+	return backups
+}
+
+func (s *BackupService) exportConfigMaps(ctx context.Context) ([]ConfigMapBackup, error) {
+	gvk := resource.GroupVersionKind{
+		Group:   settings.ConfigMapGroup,
+		Version: settings.ConfigMapVersion,
+		Kind:    settings.ConfigMapKind,
+	}
+	exts, err := s.client.List(ctx, gvk, resource.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+
+	backups := make([]ConfigMapBackup, 0, len(exts))
+	for _, ext := range exts {
+		if cm, ok := ext.(*settings.ConfigMap); ok {
+			backups = append(backups, ConfigMapBackup{
+				Name:      cm.Metadata.Name,
+				Data:      cm.Data,
+				CreatedAt: cm.Metadata.CreationTimestamp.Format(time.RFC3339),
+			})
 		}
 	}
 

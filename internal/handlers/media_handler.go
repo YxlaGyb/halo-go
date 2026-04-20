@@ -7,13 +7,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
+	"github.com/google/uuid"
 
+	"openolah/internal/extension/core"
+	"openolah/internal/extension/resource"
 	"openolah/internal/media"
-	"openolah/internal/models"
 )
 
 var (
@@ -42,25 +43,29 @@ func init() {
 }
 
 func ListMediaFiles(c *gin.Context) {
-	var mediaFiles []models.MediaFile
+	opts := resource.ListOptions{
+		Page:     parseIntQuery(c, "page", 1),
+		PageSize: parseIntQuery(c, "size", 100),
+	}
 
-	query := db.Model(&models.MediaFile{})
-
-	if err := query.Find(&mediaFiles).Error; err != nil {
+	files, err := listMediaFiles(c.Request.Context(), opts)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch media files"})
 		return
 	}
 
-	for i := range mediaFiles {
+	items := make([]interface{}, len(files))
+	for i, mf := range files {
 		if storage != nil {
-			url, _ := storage.GetURL(mediaFiles[i].Path)
-			mediaFiles[i].Path = url
+			url, _ := storage.GetURL(mf.Spec.FilePath)
+			mf.Spec.FilePath = url
 		}
+		items[i] = convertMediaFileToHaloFormat(mf)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"items": mediaFiles,
-		"total": len(mediaFiles),
+		"items": items,
+		"total": len(files),
 	})
 }
 
@@ -97,11 +102,8 @@ func UploadMediaFile(c *gin.Context) {
 
 	fullPath := filepath.Join(uploadDir, relativePath)
 
-	var width, height int
 	if isImage(contentType) {
-		if dims, err := getImageDimensions(fullPath); err == nil {
-			width = dims[0]
-			height = dims[1]
+		if _, err := getImageDimensions(fullPath); err == nil {
 		}
 
 		go func() {
@@ -111,80 +113,65 @@ func UploadMediaFile(c *gin.Context) {
 		}()
 	}
 
-	userID, _ := c.Get("user_id")
-	mediaFile := models.MediaFile{
-		Name:        header.Filename,
-		Path:        relativePath,
-		FileType:    contentType,
-		Size:        header.Size,
-		Width:       width,
-		Height:      height,
-		StorageType: "local",
-		UserID:      userID.(uint),
+	username, _ := c.Get("username")
+	name := uuid.New().String()
+
+	spec := core.MediaFileSpec{
+		DisplayName: header.Filename,
+		FileName:    header.Filename,
+		FilePath:    relativePath,
+		FileSize:    header.Size,
+		MimeType:    contentType,
+		MediaType:   getMediaType(contentType),
+		Owner:       fmt.Sprintf("%v", username),
+		UploadedAt:  time.Now(),
 	}
 
-	if err := db.Create(&mediaFile).Error; err != nil {
+	mf, err := createMediaFile(c.Request.Context(), name, spec)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save file info"})
 		return
 	}
 
-	url, _ := storage.GetURL(mediaFile.Path)
-	mediaFile.Path = url
+	url, _ := storage.GetURL(mf.Spec.FilePath)
+	mf.Spec.FilePath = url
 
-	c.JSON(http.StatusCreated, mediaFile)
+	c.JSON(http.StatusCreated, convertMediaFileToHaloFormat(*mf))
 }
 
 func GetMediaFile(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := strconv.ParseUint(idStr, 10, 32)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid media file ID"})
-		return
-	}
+	name := c.Param("id")
 
-	var mediaFile models.MediaFile
-	if err := db.First(&mediaFile, uint(id)).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Media file not found"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch media file"})
-		}
+	mf, err := getMediaFile(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Media file not found"})
 		return
 	}
 
 	if storage != nil {
-		url, _ := storage.GetURL(mediaFile.Path)
-		mediaFile.Path = url
+		url, _ := storage.GetURL(mf.Spec.FilePath)
+		mf.Spec.FilePath = url
 	}
 
-	c.JSON(http.StatusOK, mediaFile)
+	c.JSON(http.StatusOK, convertMediaFileToHaloFormat(*mf))
 }
 
 func DeleteMediaFile(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := strconv.ParseUint(idStr, 10, 32)
+	name := c.Param("id")
+
+	mf, err := getMediaFile(c.Request.Context(), name)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid media file ID"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "Media file not found"})
 		return
 	}
 
-	var mediaFile models.MediaFile
-	if err := db.First(&mediaFile, uint(id)).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Media file not found"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch media file"})
-		}
-		return
-	}
-
-	if err := storage.Delete(mediaFile.Path); err != nil {
+	if err := storage.Delete(mf.Spec.FilePath); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete file"})
 		return
 	}
 
-	if isImage(mediaFile.FileType) {
-		baseName := mediaFile.Name
+	if isImage(mf.Spec.MimeType) {
+		baseName := mf.Spec.DisplayName
 		ext := filepath.Ext(baseName)
 		baseName = baseName[:len(baseName)-len(ext)]
 		for _, size := range []string{"thumbnail", "medium", "large"} {
@@ -193,7 +180,13 @@ func DeleteMediaFile(c *gin.Context) {
 		}
 	}
 
-	if err := db.Delete(&mediaFile).Error; err != nil {
+	gvk := resource.GroupVersionKind{
+		Group:   core.MediaFileGroup,
+		Version: core.MediaFileVersion,
+		Kind:    core.MediaFileKind,
+	}
+
+	if err := deleteExtension(c.Request.Context(), name, gvk); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete file info"})
 		return
 	}
@@ -219,4 +212,48 @@ func getImageDimensions(path string) ([]int, error) {
 	}
 
 	return []int{config.Width, config.Height}, nil
+}
+
+func getMediaType(contentType string) string {
+	if isImage(contentType) {
+		return core.MediaTypeImage
+	}
+	if contentType == "video/mp4" || contentType == "video/webm" || contentType == "video/ogg" {
+		return core.MediaTypeVideo
+	}
+	if contentType == "audio/mpeg" || contentType == "audio/ogg" || contentType == "audio/wav" {
+		return core.MediaTypeAudio
+	}
+	if contentType == "application/pdf" || contentType == "application/msword" ||
+		contentType == "application/vnd.openxmlformats-officedocument.wordprocessingml.document" {
+		return core.MediaTypeDocument
+	}
+	if contentType == "application/zip" || contentType == "application/x-rar-compressed" ||
+		contentType == "application/x-7z-compressed" {
+		return core.MediaTypeArchive
+	}
+	return core.MediaTypeOther
+}
+
+func convertMediaFileToHaloFormat(mf core.MediaFile) map[string]interface{} {
+	return map[string]interface{}{
+		"apiVersion": core.MediaFileGroup + "/" + core.MediaFileVersion,
+		"kind":       core.MediaFileKind,
+		"metadata": map[string]interface{}{
+			"name":              mf.Metadata.Name,
+			"creationTimestamp": mf.Metadata.CreationTimestamp,
+			"labels":            mf.Metadata.Labels,
+		},
+		"spec": map[string]interface{}{
+			"displayName": mf.Spec.DisplayName,
+			"fileName":    mf.Spec.FileName,
+			"filePath":    mf.Spec.FilePath,
+			"fileSize":    mf.Spec.FileSize,
+			"mimeType":    mf.Spec.MimeType,
+			"mediaType":   mf.Spec.MediaType,
+			"owner":       mf.Spec.Owner,
+			"uploadedAt":  mf.Spec.UploadedAt,
+		},
+		"status": mf.Status,
+	}
 }

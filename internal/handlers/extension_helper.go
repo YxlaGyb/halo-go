@@ -497,3 +497,149 @@ func listComments(ctx context.Context, opts resource.ListOptions) ([]content.Com
 	}
 	return comments, nil
 }
+
+func createMediaFile(ctx context.Context, name string, spec core.MediaFileSpec) (*core.MediaFile, error) {
+	mf := core.NewMediaFile(name)
+	mf.Spec = spec
+	if err := createExtension(ctx, mf); err != nil {
+		return nil, err
+	}
+	return mf, nil
+}
+
+func getMediaFile(ctx context.Context, name string) (*core.MediaFile, error) {
+	mf := &core.MediaFile{}
+	if err := getExtension(ctx, name, mf); err != nil {
+		return nil, err
+	}
+	return mf, nil
+}
+
+func listMediaFiles(ctx context.Context, opts resource.ListOptions) ([]core.MediaFile, error) {
+	gvk := resource.GroupVersionKind{
+		Group:   core.MediaFileGroup,
+		Version: core.MediaFileVersion,
+		Kind:    core.MediaFileKind,
+	}
+	exts, err := listExtensions(ctx, gvk, opts)
+	if err != nil {
+		return nil, err
+	}
+	files := make([]core.MediaFile, 0, len(exts))
+	for _, ext := range exts {
+		if mf, ok := ext.(*core.MediaFile); ok {
+			files = append(files, *mf)
+		}
+	}
+	return files, nil
+}
+
+func createSnapshot(ctx context.Context, name string, spec content.SnapshotSpec) (*content.Snapshot, error) {
+	snap := content.NewSnapshot(name)
+	snap.Spec = spec
+	if err := createExtension(ctx, snap); err != nil {
+		return nil, err
+	}
+	return snap, nil
+}
+
+func getSnapshot(ctx context.Context, name string) (*content.Snapshot, error) {
+	snap := &content.Snapshot{}
+	if err := getExtension(ctx, name, snap); err != nil {
+		return nil, err
+	}
+	return snap, nil
+}
+
+func listSnapshots(ctx context.Context, opts resource.ListOptions) ([]content.Snapshot, error) {
+	gvk := resource.GroupVersionKind{
+		Group:   content.SnapshotGroup,
+		Version: content.SnapshotVersion,
+		Kind:    content.SnapshotKind,
+	}
+	exts, err := listExtensions(ctx, gvk, opts)
+	if err != nil {
+		return nil, err
+	}
+	snaps := make([]content.Snapshot, 0, len(exts))
+	for _, ext := range exts {
+		if snap, ok := ext.(*content.Snapshot); ok {
+			snaps = append(snaps, *snap)
+		}
+	}
+	return snaps, nil
+}
+
+func createSinglePage(ctx context.Context, name string, spec content.SinglePageSpec) (*content.SinglePage, error) {
+	page := content.NewSinglePage(name)
+	page.Spec = spec
+	if err := createExtension(ctx, page); err != nil {
+		return nil, err
+	}
+	return page, nil
+}
+
+func getSinglePage(ctx context.Context, name string) (*content.SinglePage, error) {
+	page := &content.SinglePage{}
+	if err := getExtension(ctx, name, page); err != nil {
+		return nil, err
+	}
+	return page, nil
+}
+
+func listSinglePages(ctx context.Context, opts resource.ListOptions) ([]content.SinglePage, error) {
+	gvk := resource.GroupVersionKind{
+		Group:   content.SinglePageGroup,
+		Version: content.SinglePageVersion,
+		Kind:    content.SinglePageKind,
+	}
+	exts, err := listExtensions(ctx, gvk, opts)
+	if err != nil {
+		return nil, err
+	}
+	pages := make([]content.SinglePage, 0, len(exts))
+	for _, ext := range exts {
+		if page, ok := ext.(*content.SinglePage); ok {
+			pages = append(pages, *page)
+		}
+	}
+	return pages, nil
+}
+
+func createSettingRecord(ctx context.Context, name string, value string) error {
+	cm := settings.NewConfigMap(name)
+	cm.Data = map[string]string{"value": value}
+	return createExtension(ctx, cm)
+}
+
+func getSettingRecord(ctx context.Context, name string) (string, error) {
+	cm, err := getConfigMap(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	if cm.Data == nil {
+		return "", nil
+	}
+	return cm.Data["value"], nil
+}
+
+func updateSettingRecord(ctx context.Context, name string, value string) error {
+	cm, err := getConfigMap(ctx, name)
+	if err != nil {
+		return createSettingRecord(ctx, name, value)
+	}
+	if cm.Data == nil {
+		cm.Data = make(map[string]string)
+	}
+	cm.Data["value"] = value
+	return updateExtension(ctx, cm)
+}
+
+func deleteSettingRecord(ctx context.Context, name string) error {
+	gvk := resource.GroupVersionKind{
+		Group:   settings.ConfigMapGroup,
+		Version: settings.ConfigMapVersion,
+		Kind:    settings.ConfigMapKind,
+	}
+	return deleteExtension(ctx, name, gvk)
+}

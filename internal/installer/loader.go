@@ -1,15 +1,16 @@
 package installer
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
-	"gorm.io/gorm"
 
-	"openolah/internal/models"
-	"openolah/internal/snapshot"
+	"openolah/internal/extension/content"
+	"openolah/internal/extension/core"
+	"openolah/internal/extension/resource"
 )
 
 type ResourceMetadata struct {
@@ -17,31 +18,31 @@ type ResourceMetadata struct {
 }
 
 type Resource struct {
-	APIVersion string            `yaml:"apiVersion"`
-	Kind       string            `yaml:"kind"`
-	Metadata   ResourceMetadata  `yaml:"metadata"`
+	APIVersion string                 `yaml:"apiVersion"`
+	Kind       string                 `yaml:"kind"`
+	Metadata   ResourceMetadata       `yaml:"metadata"`
 	Spec       map[string]interface{} `yaml:"spec"`
 }
 
 type DataLoader struct {
-	db           *gorm.DB
+	client       resource.ExtensionClient
 	username     string
 	timestamp    string
-	snapshotMap  map[string]uint
-	categoryMap  map[string]uint
-	tagMap       map[string]uint
-	menuItemMap  map[string]uint
+	snapshotMap  map[string]string
+	categoryMap  map[string]string
+	tagMap       map[string]string
+	menuItemMap  map[string]string
 }
 
-func NewDataLoader(db *gorm.DB, username string) *DataLoader {
+func NewDataLoader(client resource.ExtensionClient, username string) *DataLoader {
 	return &DataLoader{
-		db:          db,
+		client:      client,
 		username:    username,
 		timestamp:   time.Now().Format("2006-01-02 15:04:05"),
-		snapshotMap: make(map[string]uint),
-		categoryMap: make(map[string]uint),
-		tagMap:      make(map[string]uint),
-		menuItemMap: make(map[string]uint),
+		snapshotMap: make(map[string]string),
+		categoryMap: make(map[string]string),
+		tagMap:      make(map[string]string),
+		menuItemMap: make(map[string]string),
 	}
 }
 
@@ -60,9 +61,9 @@ func (l *DataLoader) LoadFromYAML(yamlData []byte) error {
 
 func (l *DataLoader) parseYAML(yamlData []byte) ([]Resource, error) {
 	var resources []Resource
-	
+
 	sections := strings.Split(string(yamlData), "---")
-	
+
 	for _, section := range sections {
 		section = strings.TrimSpace(section)
 		if section == "" {
@@ -108,31 +109,29 @@ func (l *DataLoader) loadResources(resources []Resource) error {
 		}
 	}
 
-	if err := l.loadCategories(categoryResources); err != nil {
+	ctx := context.Background()
+
+	if err := l.loadCategories(ctx, categoryResources); err != nil {
 		return err
 	}
 
-	if err := l.loadTags(tagResources); err != nil {
+	if err := l.loadTags(ctx, tagResources); err != nil {
 		return err
 	}
 
-	if err := l.loadSnapshots(snapshotResources); err != nil {
+	if err := l.loadSnapshots(ctx, snapshotResources); err != nil {
 		return err
 	}
 
-	if err := l.loadPosts(postResources); err != nil {
+	if err := l.loadPosts(ctx, postResources); err != nil {
 		return err
 	}
 
-	if err := l.loadPages(pageResources); err != nil {
+	if err := l.loadPages(ctx, pageResources); err != nil {
 		return err
 	}
 
-	if err := l.loadMenuItems(menuItemResources); err != nil {
-		return err
-	}
-
-	if err := l.loadMenus(menuResources); err != nil {
+	if err := l.loadMenus(ctx, menuResources, menuItemResources); err != nil {
 		return err
 	}
 
@@ -191,107 +190,92 @@ func (l *DataLoader) getStringSlice(spec map[string]interface{}, key string) []s
 	return []string{}
 }
 
-func (l *DataLoader) loadCategories(resources []Resource) error {
+func (l *DataLoader) loadCategories(ctx context.Context, resources []Resource) error {
 	for _, res := range resources {
 		slug := l.getString(res.Spec, "slug")
 		if slug == "" {
 			continue
 		}
 
-		var existingCategory models.Category
-		if err := l.db.Where("slug = ?", slug).First(&existingCategory).Error; err == gorm.ErrRecordNotFound {
-			category := models.Category{
-				Name:        l.getString(res.Spec, "displayName"),
-				Slug:        slug,
-				Description: l.getString(res.Spec, "description"),
-				Thumbnail:   l.getString(res.Spec, "cover"),
-				Priority:    l.getInt(res.Spec, "priority"),
-				CreatedAt:   time.Now(),
-				UpdatedAt:   time.Now(),
+		name := res.Metadata.Name
+		existingCategory := &content.Category{}
+		err := l.client.Get(ctx, name, existingCategory)
+		if err != nil {
+			category := content.NewCategory(name)
+			category.Spec = content.CategorySpec{
+				DisplayName:  l.getString(res.Spec, "displayName"),
+				Slug:         slug,
+				Description:  l.getString(res.Spec, "description"),
+				Cover:        l.getString(res.Spec, "cover"),
+				Priority:     l.getInt(res.Spec, "priority"),
 			}
 
-			if err := l.db.Create(&category).Error; err != nil {
+			if err := l.client.Create(ctx, category); err != nil {
 				return fmt.Errorf("failed to create category: %w", err)
 			}
 
-			l.categoryMap[res.Metadata.Name] = category.ID
+			l.categoryMap[res.Metadata.Name] = name
 		} else {
-			l.categoryMap[res.Metadata.Name] = existingCategory.ID
+			l.categoryMap[res.Metadata.Name] = existingCategory.Metadata.Name
 		}
 	}
 	return nil
 }
 
-func (l *DataLoader) loadTags(resources []Resource) error {
+func (l *DataLoader) loadTags(ctx context.Context, resources []Resource) error {
 	for _, res := range resources {
 		slug := l.getString(res.Spec, "slug")
 		if slug == "" {
 			continue
 		}
 
-		var existingTag models.Tag
-		if err := l.db.Where("slug = ?", slug).First(&existingTag).Error; err == gorm.ErrRecordNotFound {
-			tag := models.Tag{
-				Name:      l.getString(res.Spec, "displayName"),
-				Slug:      slug,
-				Thumbnail: l.getString(res.Spec, "cover"),
-				CreatedAt: time.Now(),
-				UpdatedAt: time.Now(),
+		name := res.Metadata.Name
+		existingTag := &content.Tag{}
+		err := l.client.Get(ctx, name, existingTag)
+		if err != nil {
+			tag := content.NewTag(name)
+			tag.Spec = content.TagSpec{
+				DisplayName: l.getString(res.Spec, "displayName"),
+				Slug:        slug,
+				Cover:       l.getString(res.Spec, "cover"),
 			}
 
-			if err := l.db.Create(&tag).Error; err != nil {
+			if err := l.client.Create(ctx, tag); err != nil {
 				return fmt.Errorf("failed to create tag: %w", err)
 			}
 
-			l.tagMap[res.Metadata.Name] = tag.ID
+			l.tagMap[res.Metadata.Name] = name
 		} else {
-			l.tagMap[res.Metadata.Name] = existingTag.ID
+			l.tagMap[res.Metadata.Name] = existingTag.Metadata.Name
 		}
 	}
 	return nil
 }
 
-func (l *DataLoader) loadSnapshots(resources []Resource) error {
+func (l *DataLoader) loadSnapshots(ctx context.Context, resources []Resource) error {
+	userName := l.username
+
 	for _, res := range resources {
-		var user models.User
-		if err := l.db.Where("username = ?", l.username).First(&user).Error; err != nil {
-			return fmt.Errorf("failed to find user: %w", err)
+		name := res.Metadata.Name
+		snap := content.NewSnapshot(name)
+		snap.Spec = content.SnapshotSpec{
+			RawContent:  l.replaceVariables(l.getString(res.Spec, "rawPatch")),
+			Content:     l.replaceVariables(l.getString(res.Spec, "contentPatch")),
+			RawType:     l.getString(res.Spec, "rawType"),
+			Owner:       userName,
 		}
 
-		subjectRef, ok := res.Spec["subjectRef"].(map[string]interface{})
-		if !ok {
-			continue
-		}
-
-		snap := snapshot.Snapshot{
-			SubjectRef: snapshot.SubjectRef{
-				Group:   l.getString(subjectRef, "group"),
-				Version: l.getString(subjectRef, "version"),
-				Kind:    l.getString(subjectRef, "kind"),
-				Name:    l.getString(subjectRef, "name"),
-			},
-			RawType:      snapshot.RawType(l.getString(res.Spec, "rawType")),
-			RawPatch:     l.replaceVariables(l.getString(res.Spec, "rawPatch")),
-			ContentPatch: l.replaceVariables(l.getString(res.Spec, "contentPatch")),
-			Owner:        user.ID,
-			CreatedAt:    time.Now(),
-			UpdatedAt:    time.Now(),
-		}
-
-		if err := l.db.Create(&snap).Error; err != nil {
+		if err := l.client.Create(ctx, snap); err != nil {
 			return fmt.Errorf("failed to create snapshot: %w", err)
 		}
 
-		l.snapshotMap[res.Metadata.Name] = snap.ID
+		l.snapshotMap[res.Metadata.Name] = name
 	}
 	return nil
 }
 
-func (l *DataLoader) loadPosts(resources []Resource) error {
-	var user models.User
-	if err := l.db.Where("username = ?", l.username).First(&user).Error; err != nil {
-		return fmt.Errorf("failed to find user: %w", err)
-	}
+func (l *DataLoader) loadPosts(ctx context.Context, resources []Resource) error {
+	userName := l.username
 
 	for _, res := range resources {
 		slug := l.getString(res.Spec, "slug")
@@ -299,78 +283,56 @@ func (l *DataLoader) loadPosts(resources []Resource) error {
 			continue
 		}
 
-		var existingPost models.Post
-		if err := l.db.Where("slug = ?", slug).First(&existingPost).Error; err == gorm.ErrRecordNotFound {
-			releaseSnapshotName := l.getString(res.Spec, "releaseSnapshot")
-			headSnapshotName := l.getString(res.Spec, "headSnapshot")
-			baseSnapshotName := l.getString(res.Spec, "baseSnapshot")
-
-			var releaseSnapshotID, headSnapshotID, baseSnapshotID *uint
-			if id, ok := l.snapshotMap[releaseSnapshotName]; ok {
-				releaseSnapshotID = &id
-			}
-			if id, ok := l.snapshotMap[headSnapshotName]; ok {
-				headSnapshotID = &id
-			}
-			if id, ok := l.snapshotMap[baseSnapshotName]; ok {
-				baseSnapshotID = &id
-			}
-
-			post := models.Post{
+		name := res.Metadata.Name
+		existingPost := &content.Post{}
+		err := l.client.Get(ctx, name, existingPost)
+		if err != nil {
+			post := content.NewPost(name)
+			post.Spec = content.PostSpec{
 				Title:           l.getString(res.Spec, "title"),
 				Slug:            slug,
-				Status:          "PUBLISHED",
-				UserID:          user.ID,
-				Thumbnail:       l.getString(res.Spec, "cover"),
-				IsTop:           l.getBool(res.Spec, "pinned"),
-				Summary:         l.getString(res.Spec, "excerpt.raw"),
-				HeadSnapshotID:  headSnapshotID,
-				BaseSnapshotID:  baseSnapshotID,
-				ReleaseSnapshotID: releaseSnapshotID,
+				ReleaseSnapshot: l.snapshotMap[l.getString(res.Spec, "releaseSnapshot")],
+				HeadSnapshot:    l.snapshotMap[l.getString(res.Spec, "headSnapshot")],
+				BaseSnapshot:    l.snapshotMap[l.getString(res.Spec, "baseSnapshot")],
+				Owner:           userName,
+				Cover:           l.getString(res.Spec, "cover"),
 				Deleted:         l.getBool(res.Spec, "deleted"),
-				CreatedAt:       time.Now(),
-				UpdatedAt:       time.Now(),
-			}
-
-			if err := l.db.Create(&post).Error; err != nil {
-				return fmt.Errorf("failed to create post: %w", err)
+				Publish:         true,
+				Pinned:          l.getBool(res.Spec, "pinned"),
+				Excerpt: content.PostExcerpt{
+					AutoGenerate: true,
+					Raw:          l.getString(res.Spec, "excerpt.raw"),
+				},
 			}
 
 			categoryNames := l.getStringSlice(res.Spec, "categories")
+			post.Spec.Categories = make([]string, 0)
 			for _, catName := range categoryNames {
-				if catID, ok := l.categoryMap[catName]; ok {
-					postCategory := models.PostCategory{
-						PostID:     post.ID,
-						CategoryID: catID,
-					}
-					if err := l.db.Create(&postCategory).Error; err != nil {
-						return fmt.Errorf("failed to create post category relation: %w", err)
-					}
+				if name, ok := l.categoryMap[catName]; ok {
+					post.Spec.Categories = append(post.Spec.Categories, name)
 				}
 			}
 
 			tagNames := l.getStringSlice(res.Spec, "tags")
+			post.Spec.Tags = make([]string, 0)
 			for _, tagName := range tagNames {
-				if tagID, ok := l.tagMap[tagName]; ok {
-					postTag := models.PostTag{
-						PostID: post.ID,
-						TagID:  tagID,
-					}
-					if err := l.db.Create(&postTag).Error; err != nil {
-						return fmt.Errorf("failed to create post tag relation: %w", err)
-					}
+				if name, ok := l.tagMap[tagName]; ok {
+					post.Spec.Tags = append(post.Spec.Tags, name)
 				}
+			}
+
+			post.SetPublished(true)
+
+			if err := l.client.Create(ctx, post); err != nil {
+				return fmt.Errorf("failed to create post: %w", err)
 			}
 		}
 	}
 	return nil
 }
 
-func (l *DataLoader) loadPages(resources []Resource) error {
-	var user models.User
-	if err := l.db.Where("username = ?", l.username).First(&user).Error; err != nil {
-		return fmt.Errorf("failed to find user: %w", err)
-	}
+func (l *DataLoader) loadPages(ctx context.Context, resources []Resource) error {
+	userName := l.username
 
 	for _, res := range resources {
 		slug := l.getString(res.Spec, "slug")
@@ -378,39 +340,26 @@ func (l *DataLoader) loadPages(resources []Resource) error {
 			continue
 		}
 
-		var existingPage models.Page
-		if err := l.db.Where("slug = ?", slug).First(&existingPage).Error; err == gorm.ErrRecordNotFound {
-			releaseSnapshotName := l.getString(res.Spec, "releaseSnapshot")
-			headSnapshotName := l.getString(res.Spec, "headSnapshot")
-			baseSnapshotName := l.getString(res.Spec, "baseSnapshot")
-
-			var releaseSnapshotID, headSnapshotID, baseSnapshotID *uint
-			if id, ok := l.snapshotMap[releaseSnapshotName]; ok {
-				releaseSnapshotID = &id
-			}
-			if id, ok := l.snapshotMap[headSnapshotName]; ok {
-				headSnapshotID = &id
-			}
-			if id, ok := l.snapshotMap[baseSnapshotName]; ok {
-				baseSnapshotID = &id
-			}
-
-			page := models.Page{
-				Title:             l.getString(res.Spec, "title"),
-				Slug:              slug,
-				Status:            "PUBLISHED",
-				UserID:            user.ID,
-				Thumbnail:         l.getString(res.Spec, "cover"),
-				Version:           l.getInt(res.Spec, "version"),
-				Visible:           "PUBLIC",
-				HeadSnapshotID:    headSnapshotID,
-				BaseSnapshotID:    baseSnapshotID,
-				ReleaseSnapshotID: releaseSnapshotID,
-				CreatedAt:         time.Now(),
-				UpdatedAt:         time.Now(),
+		name := res.Metadata.Name
+		existingPage := &content.SinglePage{}
+		err := l.client.Get(ctx, name, existingPage)
+		if err != nil {
+			page := content.NewSinglePage(name)
+			page.Spec = content.SinglePageSpec{
+				Title:           l.getString(res.Spec, "title"),
+				Slug:            slug,
+				ReleaseSnapshot: l.snapshotMap[l.getString(res.Spec, "releaseSnapshot")],
+				HeadSnapshot:    l.snapshotMap[l.getString(res.Spec, "headSnapshot")],
+				BaseSnapshot:    l.snapshotMap[l.getString(res.Spec, "baseSnapshot")],
+				Owner:           userName,
+				Cover:           l.getString(res.Spec, "cover"),
+				Publish:         true,
+				Excerpt: content.PostExcerpt{
+					AutoGenerate: true,
+				},
 			}
 
-			if err := l.db.Create(&page).Error; err != nil {
+			if err := l.client.Create(ctx, page); err != nil {
 				return fmt.Errorf("failed to create page: %w", err)
 			}
 		}
@@ -418,75 +367,49 @@ func (l *DataLoader) loadPages(resources []Resource) error {
 	return nil
 }
 
-func (l *DataLoader) loadMenuItems(resources []Resource) error {
-	for _, res := range resources {
-		href := l.getString(res.Spec, "href")
-		if href == "" {
-			continue
+func (l *DataLoader) loadMenus(ctx context.Context, menuResources []Resource, menuItemResources []Resource) error {
+	menuItemMap := make(map[string]core.MenuItem)
+	
+	for _, res := range menuItemResources {
+		name := res.Metadata.Name
+		menuItem := core.MenuItem{
+			Name:        name,
+			DisplayName: l.getString(res.Spec, "displayName"),
+			Href:        l.getString(res.Spec, "href"),
+			Priority:    l.getInt(res.Spec, "priority"),
 		}
-
-		menuItem := models.MenuItem{
-			Name:     l.getString(res.Spec, "displayName"),
-			URL:      href,
-			Priority: l.getInt(res.Spec, "priority"),
-			CreatedAt: time.Now(),
-			UpdatedAt: time.Now(),
-		}
-
-		if targetRef, ok := res.Spec["targetRef"].(map[string]interface{}); ok {
-			kind := l.getString(targetRef, "kind")
-			name := l.getString(targetRef, "name")
-			
-			menuItem.TargetRef = &models.TargetRef{
-				Kind: models.TargetRefKind(kind),
-				Name: name,
-			}
-		}
-
-		if err := l.db.Create(&menuItem).Error; err != nil {
-			return fmt.Errorf("failed to create menu item: %w", err)
-		}
-
-		l.menuItemMap[res.Metadata.Name] = menuItem.ID
+		menuItemMap[name] = menuItem
+		l.menuItemMap[name] = name
 	}
-	return nil
-}
 
-func (l *DataLoader) loadMenus(resources []Resource) error {
-	for _, res := range resources {
+	for _, res := range menuResources {
 		slug := l.getString(res.Spec, "slug")
 		if slug == "" {
 			continue
 		}
 
-		var existingMenu models.Menu
-		if err := l.db.Where("slug = ?", slug).First(&existingMenu).Error; err == gorm.ErrRecordNotFound {
-			menu := models.Menu{
-				Name:      l.getString(res.Spec, "displayName"),
-				Slug:      slug,
-				CreatedAt: time.Now(),
-				UpdatedAt: time.Now(),
-			}
-
-			if err := l.db.Create(&menu).Error; err != nil {
-				return fmt.Errorf("failed to create menu: %w", err)
-			}
-
+		name := res.Metadata.Name
+		existingMenu := &core.Menu{}
+		err := l.client.Get(ctx, name, existingMenu)
+		if err != nil {
+			menu := core.NewMenu(name)
+			
 			menuItemNames := l.getStringSlice(res.Spec, "menuItems")
+			menuItems := make([]core.MenuItem, 0)
 			for i, itemName := range menuItemNames {
-				if itemID, ok := l.menuItemMap[itemName]; ok {
-					menuItem := models.MenuItem{}
-					if err := l.db.First(&menuItem, itemID).Error; err != nil {
-						return fmt.Errorf("failed to find menu item: %w", err)
-					}
-					
-					menuItem.MenuID = menu.ID
-					menuItem.Priority = i
-					
-					if err := l.db.Save(&menuItem).Error; err != nil {
-						return fmt.Errorf("failed to update menu item: %w", err)
-					}
+				if item, ok := menuItemMap[itemName]; ok {
+					item.Priority = i
+					menuItems = append(menuItems, item)
 				}
+			}
+
+			menu.Spec = core.MenuSpec{
+				DisplayName: l.getString(res.Spec, "displayName"),
+				MenuItems:   menuItems,
+			}
+
+			if err := l.client.Create(ctx, menu); err != nil {
+				return fmt.Errorf("failed to create menu: %w", err)
 			}
 		}
 	}

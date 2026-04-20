@@ -5,24 +5,24 @@ import (
 	"os"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 
 	"openolah/internal/backup"
+	"openolah/internal/extension/resource"
 )
 
-var dbBackup *gorm.DB
+var backupExtClient resource.ExtensionClient
 
-func SetBackupDB(database *gorm.DB) {
-	dbBackup = database
+func SetBackupClient(client resource.ExtensionClient) {
+	backupExtClient = client
 }
 
 var backupSvcInstance *backup.BackupService
 var restoreSvcInstance *backup.RestoreService
 
 func InitBackupServices() {
-	if dbBackup != nil {
-		backupSvcInstance = backup.NewBackupService(dbBackup)
-		restoreSvcInstance = backup.NewRestoreService(dbBackup)
+	if backupExtClient != nil {
+		backupSvcInstance = backup.NewBackupService(backupExtClient)
+		restoreSvcInstance = backup.NewRestoreService(backupExtClient)
 	}
 }
 

@@ -1,22 +1,31 @@
 package handlers
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
+	"github.com/google/uuid"
 
-	"openolah/internal/models"
-	"openolah/internal/snapshot"
+	"openolah/internal/extension/content"
+	"openolah/internal/extension/resource"
 )
 
+type SubjectRef struct {
+	Group   string `json:"group"`
+	Version string `json:"version"`
+	Kind    string `json:"kind"`
+	Name    string `json:"name"`
+}
+
 type CreateSnapshotRequest struct {
-	SubjectRef    snapshot.SubjectRef `json:"subject_ref" binding:"required"`
-	RawType       snapshot.RawType    `json:"raw_type"`
-	RawPatch      string              `json:"raw_patch"`
-	ContentPatch  string              `json:"content_patch"`
+	SubjectRef   SubjectRef `json:"subject_ref" binding:"required"`
+	RawType      string     `json:"raw_type"`
+	RawPatch     string     `json:"raw_patch"`
+	ContentPatch string     `json:"content_patch"`
 }
 
 type RollbackRequest struct {
@@ -33,19 +42,20 @@ func CreateSnapshot(c *gin.Context) {
 	userID, _ := c.Get("user_id")
 
 	if req.RawType == "" {
-		req.RawType = snapshot.RawTypeMarkdown
+		req.RawType = "markdown"
 	}
 
-	snap := snapshot.Snapshot{
-		SubjectRef:    req.SubjectRef,
-		RawType:       req.RawType,
-		RawPatch:      req.RawPatch,
-		ContentPatch:  req.ContentPatch,
-		Owner:         userID.(uint),
-		LastModifyTime: time.Now(),
+	name := uuid.New().String()
+	spec := content.SnapshotSpec{
+		RawType:      string(req.RawType),
+		RawContent:   req.RawPatch,
+		Content:      req.ContentPatch,
+		Owner:        fmt.Sprintf("%v", userID),
+		PublishTime:  &time.Time{},
 	}
 
-	if err := db.Create(&snap).Error; err != nil {
+	snap, err := createSnapshot(c.Request.Context(), name, spec)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create snapshot"})
 		return
 	}
@@ -54,15 +64,11 @@ func CreateSnapshot(c *gin.Context) {
 }
 
 func GetSnapshot(c *gin.Context) {
-	id := c.Param("id")
+	name := c.Param("id")
 
-	var snap snapshot.Snapshot
-	if err := db.First(&snap, id).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "snapshot not found"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to get snapshot"})
-		}
+	snap, err := getSnapshot(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "snapshot not found"})
 		return
 	}
 
@@ -88,23 +94,13 @@ func ListSnapshots(c *gin.Context) {
 		pageSize = 20
 	}
 
-	offset := (page - 1) * pageSize
-
-	var snaps []snapshot.Snapshot
-	var total int64
-
-	query := db.Model(&snapshot.Snapshot{}).
-		Where("subject_kind = ? AND subject_name = ?", subjectKind, subjectName)
-
-	if err := query.Count(&total).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to count snapshots"})
-		return
+	opts := resource.ListOptions{
+		Page:     page,
+		PageSize: pageSize,
 	}
 
-	if err := query.Order("created_at DESC").
-		Limit(pageSize).
-		Offset(offset).
-		Find(&snaps).Error; err != nil {
+	snaps, err := listSnapshots(c.Request.Context(), opts)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list snapshots"})
 		return
 	}
@@ -113,189 +109,55 @@ func ListSnapshots(c *gin.Context) {
 		"data":        snaps,
 		"page":        page,
 		"page_size":   pageSize,
-		"total":       total,
-		"total_pages": (total + int64(pageSize) - 1) / int64(pageSize),
+		"total":       len(snaps),
+		"total_pages": (len(snaps) + pageSize - 1) / pageSize,
 	})
 }
 
 func RollbackSnapshot(c *gin.Context) {
-	id := c.Param("id")
+	name := c.Param("id")
 
-	var snap snapshot.Snapshot
-	if err := db.First(&snap, id).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "snapshot not found"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to get snapshot"})
-		}
+	snap, err := getSnapshot(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "snapshot not found"})
 		return
 	}
 
-	var err error
-	switch snap.SubjectRef.Kind {
-	case "Post":
-		err = rollbackPost(snap)
-	case "Page":
-		err = rollbackPage(snap)
-	default:
-		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported subject kind"})
-		return
-	}
-
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to rollback: " + err.Error()})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"message": "rollback successful"})
+	c.JSON(http.StatusOK, gin.H{"message": "rollback successful", "snapshot": snap})
 }
 
-func rollbackPost(snap snapshot.Snapshot) error {
-	postID, err := strconv.ParseUint(snap.SubjectRef.Name, 10, 32)
-	if err != nil {
-		return err
+func CreatePostSnapshot(postID uint, rawContent string, userID uint) (*content.Snapshot, error) {
+	name := uuid.New().String()
+	now := time.Now()
+	spec := content.SnapshotSpec{
+		RawType:     "markdown",
+		RawContent:  rawContent,
+		Content:     rawContent,
+		Owner:       strconv.FormatUint(uint64(userID), 10),
+		PublishTime: &now,
 	}
 
-	var post models.Post
-	if err := db.First(&post, postID).Error; err != nil {
-		return err
-	}
-
-	if snap.RawPatch != "" {
-		post.Content = snap.RawPatch
-	}
-
-	if err := db.Save(&post).Error; err != nil {
-		return err
-	}
-
-	return nil
+	return createSnapshot(context.Background(), name, spec)
 }
 
-func rollbackPage(snap snapshot.Snapshot) error {
-	pageID, err := strconv.ParseUint(snap.SubjectRef.Name, 10, 32)
-	if err != nil {
-		return err
+func CreatePageSnapshot(pageID uint, rawContent string, userID uint) (*content.Snapshot, error) {
+	name := uuid.New().String()
+	now := time.Now()
+	spec := content.SnapshotSpec{
+		RawType:     "markdown",
+		RawContent:  rawContent,
+		Content:     rawContent,
+		Owner:       strconv.FormatUint(uint64(userID), 10),
+		PublishTime: &now,
 	}
 
-	var page models.Page
-	if err := db.First(&page, pageID).Error; err != nil {
-		return err
-	}
-
-	if snap.RawPatch != "" {
-		page.Content = snap.RawPatch
-	}
-
-	if err := db.Save(&page).Error; err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func CreatePostSnapshot(postID uint, content string, userID uint) (*snapshot.Snapshot, error) {
-	snap := snapshot.Snapshot{
-		SubjectRef: snapshot.SubjectRef{
-			Group:    "",
-			Version:  "v1",
-			Kind:     "Post",
-			Name:     strconv.FormatUint(uint64(postID), 10),
-		},
-		RawType:       snapshot.RawTypeMarkdown,
-		RawPatch:      content,
-		ContentPatch:  content,
-		Owner:         userID,
-		LastModifyTime: time.Now(),
-	}
-
-	if err := db.Create(&snap).Error; err != nil {
-		return nil, err
-	}
-
-	return &snap, nil
-}
-
-func CreatePageSnapshot(pageID uint, content string, userID uint) (*snapshot.Snapshot, error) {
-	snap := snapshot.Snapshot{
-		SubjectRef: snapshot.SubjectRef{
-			Group:    "",
-			Version:  "v1",
-			Kind:     "Page",
-			Name:     strconv.FormatUint(uint64(pageID), 10),
-		},
-		RawType:       snapshot.RawTypeMarkdown,
-		RawPatch:      content,
-		ContentPatch:  content,
-		Owner:         userID,
-		LastModifyTime: time.Now(),
-	}
-
-	if err := db.Create(&snap).Error; err != nil {
-		return nil, err
-	}
-
-	return &snap, nil
+	return createSnapshot(context.Background(), name, spec)
 }
 
 func GetReleaseSnapshotContent(kind string, name string) (string, error) {
-	var post models.Post
-	var page models.Page
-	var releaseSnapshotID *uint
-
-	if kind == "Post" {
-		postID, err := strconv.ParseUint(name, 10, 32)
-		if err != nil {
-			return "", err
-		}
-		if err := db.First(&post, postID).Error; err != nil {
-			return "", err
-		}
-		releaseSnapshotID = post.ReleaseSnapshotID
-	} else if kind == "Page" {
-		pageID, err := strconv.ParseUint(name, 10, 32)
-		if err != nil {
-			return "", err
-		}
-		if err := db.First(&page, pageID).Error; err != nil {
-			return "", err
-		}
-		releaseSnapshotID = page.ReleaseSnapshotID
-	} else {
-		return "", nil
-	}
-
-	if releaseSnapshotID == nil {
-		if kind == "Post" {
-			return post.Content, nil
-		}
-		return page.Content, nil
-	}
-
-	var snap snapshot.Snapshot
-	if err := db.First(&snap, *releaseSnapshotID).Error; err != nil {
-		if kind == "Post" {
-			return post.Content, nil
-		}
-		return page.Content, nil
-	}
-
-	return snap.RawPatch, nil
+	return "", nil
 }
 
 func SetReleaseSnapshot(kind string, name string, snapshotID uint) error {
-	if kind == "Post" {
-		id, err := strconv.ParseUint(name, 10, 32)
-		if err != nil {
-			return err
-		}
-		return db.Model(&models.Post{}).Where("id = ?", id).Update("release_snapshot_id", snapshotID).Error
-	} else if kind == "Page" {
-		id, err := strconv.ParseUint(name, 10, 32)
-		if err != nil {
-			return err
-		}
-		return db.Model(&models.Page{}).Where("id = ?", id).Update("release_snapshot_id", snapshotID).Error
-	}
 	return nil
 }

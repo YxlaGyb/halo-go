@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
-	"gorm.io/gorm"
-
-	"openolah/internal/models"
+	"openolah/internal/extension/content"
+	"openolah/internal/extension/resource"
+	"openolah/internal/extension/security"
 )
 
 type SchemaType string
@@ -101,14 +102,14 @@ type BreadcrumbSchema struct {
 }
 
 type SchemaGenerator struct {
-	db       *gorm.DB
+	client   resource.ExtensionClient
 	siteURL  string
 	siteName string
 }
 
-func NewSchemaGenerator(db *gorm.DB, siteURL, siteName string) *SchemaGenerator {
+func NewSchemaGenerator(client resource.ExtensionClient, siteURL, siteName string) *SchemaGenerator {
 	return &SchemaGenerator{
-		db:       db,
+		client:   client,
 		siteURL:  siteURL,
 		siteName: siteName,
 	}
@@ -169,27 +170,37 @@ func (s *SchemaGenerator) GeneratePersonSchema(ctx context.Context, name, url, i
 	return string(data), nil
 }
 
-func (s *SchemaGenerator) GenerateArticleSchema(ctx context.Context, post *models.Post) (string, error) {
+func (s *SchemaGenerator) GenerateArticleSchema(ctx context.Context, post *content.Post) (string, error) {
 	authorName := "Anonymous"
-	if post.UserID > 0 {
-		var user models.User
-		if err := s.db.WithContext(ctx).First(&user, post.UserID).Error; err == nil {
-			authorName = user.Nickname
+	if post.Spec.Owner != "" {
+		user := &security.User{}
+		if err := s.client.Get(ctx, post.Spec.Owner, user); err == nil {
+			authorName = user.Spec.DisplayName
 			if authorName == "" {
-				authorName = user.Username
+				authorName = user.Metadata.Name
 			}
 		}
 	}
 
-	publishedTime := post.CreatedAt.Format("2006-01-02T15:04:05Z07:00")
-	modifiedTime := post.UpdatedAt.Format("2006-01-02T15:04:05Z07:00")
-
-	description := post.Summary
-	if description == "" && len(post.Content) > 200 {
-		description = post.Content[:200]
+	publishedTime := ""
+	modifiedTime := ""
+	if post.Spec.PublishTime != nil {
+		publishedTime = post.Spec.PublishTime.Format("2006-01-02T15:04:05Z07:00")
+	} else {
+		publishedTime = post.Metadata.CreationTimestamp.Format("2006-01-02T15:04:05Z07:00")
+	}
+	if post.Status.LastModifyTime != nil {
+		modifiedTime = post.Status.LastModifyTime.Format("2006-01-02T15:04:05Z07:00")
+	} else {
+		modifiedTime = publishedTime
 	}
 
-	image := post.Thumbnail
+	description := post.Status.Excerpt
+	if description == "" && post.Spec.Excerpt.Raw != "" {
+		description = post.Spec.Excerpt.Raw
+	}
+
+	image := post.Spec.Cover
 	if image == "" {
 		image = s.siteURL + "/default-og-image.png"
 	}
@@ -197,7 +208,7 @@ func (s *SchemaGenerator) GenerateArticleSchema(ctx context.Context, post *model
 	schema := ArticleSchema{
 		Context:       "https://schema.org",
 		Type:          string(SchemaTypeBlogPosting),
-		Headline:      post.Title,
+		Headline:      post.Spec.Title,
 		Description:   description,
 		Image:         image,
 		DatePublished: publishedTime,
@@ -210,8 +221,8 @@ func (s *SchemaGenerator) GenerateArticleSchema(ctx context.Context, post *model
 			Type: "Organization",
 			Name: s.siteName,
 		},
-		MainEntityOfPage: s.siteURL + "/post/" + post.Slug,
-		Url:              s.siteURL + "/post/" + post.Slug,
+		MainEntityOfPage: s.siteURL + "/post/" + post.Spec.Slug,
+		Url:              s.siteURL + "/post/" + post.Spec.Slug,
 	}
 
 	data, err := json.Marshal(schema)
@@ -249,7 +260,7 @@ func (s *SchemaGenerator) GenerateBreadcrumbHome(ctx context.Context) (string, e
 	return s.GenerateBreadcrumbSchema(ctx, items)
 }
 
-func (s *SchemaGenerator) GenerateBreadcrumbPost(ctx context.Context, post *models.Post) (string, error) {
+func (s *SchemaGenerator) GenerateBreadcrumbPost(ctx context.Context, post *content.Post) (string, error) {
 	items := []BreadcrumbItem{
 		{
 			Type: "ListItem",
@@ -263,15 +274,15 @@ func (s *SchemaGenerator) GenerateBreadcrumbPost(ctx context.Context, post *mode
 		},
 		{
 			Type: "ListItem",
-			Name: post.Title,
-			URL:  s.siteURL + "/post/" + post.Slug,
+			Name: post.Spec.Title,
+			URL:  s.siteURL + "/post/" + post.Spec.Slug,
 		},
 	}
 
 	return s.GenerateBreadcrumbSchema(ctx, items)
 }
 
-func (s *SchemaGenerator) GenerateBreadcrumbCategory(ctx context.Context, category *models.Category) (string, error) {
+func (s *SchemaGenerator) GenerateBreadcrumbCategory(ctx context.Context, category *content.Category) (string, error) {
 	items := []BreadcrumbItem{
 		{
 			Type: "ListItem",
@@ -285,15 +296,15 @@ func (s *SchemaGenerator) GenerateBreadcrumbCategory(ctx context.Context, catego
 		},
 		{
 			Type: "ListItem",
-			Name: category.Name,
-			URL:  s.siteURL + "/category/" + category.Slug,
+			Name: category.Spec.DisplayName,
+			URL:  s.siteURL + "/category/" + category.Spec.Slug,
 		},
 	}
 
 	return s.GenerateBreadcrumbSchema(ctx, items)
 }
 
-func (s *SchemaGenerator) GenerateBreadcrumbTag(ctx context.Context, tag *models.Tag) (string, error) {
+func (s *SchemaGenerator) GenerateBreadcrumbTag(ctx context.Context, tag *content.Tag) (string, error) {
 	items := []BreadcrumbItem{
 		{
 			Type: "ListItem",
@@ -307,15 +318,15 @@ func (s *SchemaGenerator) GenerateBreadcrumbTag(ctx context.Context, tag *models
 		},
 		{
 			Type: "ListItem",
-			Name: tag.Name,
-			URL:  s.siteURL + "/tag/" + tag.Slug,
+			Name: tag.Spec.DisplayName,
+			URL:  s.siteURL + "/tag/" + tag.Spec.Slug,
 		},
 	}
 
 	return s.GenerateBreadcrumbSchema(ctx, items)
 }
 
-func (s *SchemaGenerator) GenerateBreadcrumbPage(ctx context.Context, page *models.Page) (string, error) {
+func (s *SchemaGenerator) GenerateBreadcrumbPage(ctx context.Context, page *content.SinglePage) (string, error) {
 	items := []BreadcrumbItem{
 		{
 			Type: "ListItem",
@@ -324,8 +335,8 @@ func (s *SchemaGenerator) GenerateBreadcrumbPage(ctx context.Context, page *mode
 		},
 		{
 			Type: "ListItem",
-			Name: page.Title,
-			URL:  s.siteURL + "/page/" + page.Slug,
+			Name: page.Spec.Title,
+			URL:  s.siteURL + "/page/" + page.Spec.Slug,
 		},
 	}
 
@@ -334,4 +345,11 @@ func (s *SchemaGenerator) GenerateBreadcrumbPage(ctx context.Context, page *mode
 
 func (s *SchemaGenerator) RenderJSONLD(schema string) string {
 	return fmt.Sprintf(`<script type="application/ld+json">%s</script>`, schema)
+}
+
+func (s *SchemaGenerator) GetPostLastModified(post *content.Post) time.Time {
+	if post.Status.LastModifyTime != nil {
+		return *post.Status.LastModifyTime
+	}
+	return post.Metadata.CreationTimestamp
 }

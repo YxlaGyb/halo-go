@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"mime"
@@ -12,10 +13,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 
+	"openolah/internal/extension/core"
+	"openolah/internal/extension/resource"
 	"openolah/internal/media"
-	"openolah/internal/models"
 )
 
 type Attachment struct {
@@ -47,110 +48,99 @@ type AttachmentStatus struct {
 	Thumbnails map[string]string `json:"thumbnails,omitempty"`
 }
 
-func toAttachment(mf models.MediaFile, username string) Attachment {
+func toAttachment(mf *core.MediaFile) Attachment {
+	permalink := mf.Status.Permalink
+	if permalink == "" && mf.Spec.FilePath != "" {
+		permalink = mf.Spec.FilePath
+	}
+
 	return Attachment{
-		APIVersion: "storage.halo.run/v1alpha1",
-		Kind:       "Attachment",
+		APIVersion: core.MediaFileGroup + "/" + core.MediaFileVersion,
+		Kind:       core.MediaFileKind,
 		Metadata: AttachmentMeta{
-			Name:              strconv.FormatUint(uint64(mf.ID), 10),
-			UID:               strconv.FormatUint(uint64(mf.ID), 10),
-			CreationTimestamp: mf.CreatedAt.Format(time.RFC3339),
+			Name:              mf.Metadata.Name,
+			UID:               mf.Metadata.Name,
+			CreationTimestamp: mf.Spec.UploadedAt.Format(time.RFC3339),
 		},
 		Spec: AttachmentSpec{
-			DisplayName: mf.Name,
-			GroupName:   "",
-			MediaType:   mf.FileType,
-			OwnerName:   username,
-			PolicyName:  "default",
-			Size:        mf.Size,
+			DisplayName: mf.Spec.DisplayName,
+			GroupName:   mf.Spec.GroupName,
+			MediaType:   mf.Spec.MediaType,
+			OwnerName:   mf.Spec.Owner,
+			PolicyName:  mf.Spec.PolicyName,
+			Size:        mf.Spec.FileSize,
 			Tags:        []string{},
 		},
 		Status: AttachmentStatus{
-			Permalink:  mf.Path,
+			Permalink:  permalink,
 			Thumbnails: nil,
 		},
 	}
 }
 
 func ListAttachments(c *gin.Context) {
-	var mediaFiles []models.MediaFile
+	ctx := c.Request.Context()
 
-	query := db.Model(&models.MediaFile{})
+	opts := resource.ListOptions{
+		Page:     parseIntQuery(c, "page", 1),
+		PageSize: parseIntQuery(c, "size", 10),
+	}
 
-	if err := query.Find(&mediaFiles).Error; err != nil {
+	mediaFiles, err := listMediaFiles(ctx, opts)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch media files"})
 		return
 	}
 
-	username, _ := c.Get("username")
 	items := make([]Attachment, len(mediaFiles))
 	for i, mf := range mediaFiles {
-		if storage != nil {
-			url, _ := storage.GetURL(mf.Path)
-			mf.Path = url
+		if storage != nil && mf.Spec.FilePath != "" {
+			urlStr, _ := storage.GetURL(mf.Spec.FilePath)
+			mf.Status.Permalink = urlStr
 		}
-		items[i] = toAttachment(mf, username.(string))
+		items[i] = toAttachment(&mf)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"apiVersion":  "storage.halo.run/v1alpha1",
+		"apiVersion":  core.MediaFileGroup + "/" + core.MediaFileVersion,
 		"kind":        "AttachmentList",
 		"items":       items,
-		"first":       true,
-		"last":        true,
-		"hasNext":     false,
-		"hasPrevious": false,
+		"first":       opts.Page == 1,
+		"last":        len(items) < opts.PageSize,
+		"hasNext":     len(items) >= opts.PageSize,
+		"hasPrevious": opts.Page > 1,
 		"total":       len(items),
 		"totalPages":  1,
-		"page":        1,
-		"size":        len(items),
+		"page":        opts.Page,
+		"size":        opts.PageSize,
 	})
 }
 
 func GetAttachment(c *gin.Context) {
 	name := c.Param("name")
+	ctx := c.Request.Context()
 
-	id, err := strconv.ParseUint(name, 10, 32)
+	mediaFile, err := getMediaFile(ctx, name)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid attachment ID"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "Attachment not found"})
 		return
 	}
 
-	var mediaFile models.MediaFile
-	if err := db.First(&mediaFile, uint(id)).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Attachment not found"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch attachment"})
-		}
-		return
+	if storage != nil && mediaFile.Spec.FilePath != "" {
+		urlStr, _ := storage.GetURL(mediaFile.Spec.FilePath)
+		mediaFile.Status.Permalink = urlStr
 	}
 
-	if storage != nil {
-		url, _ := storage.GetURL(mediaFile.Path)
-		mediaFile.Path = url
-	}
-
-	username, _ := c.Get("username")
-	c.JSON(http.StatusOK, toAttachment(mediaFile, username.(string)))
+	c.JSON(http.StatusOK, toAttachment(mediaFile))
 }
 
 func UpdateAttachment(c *gin.Context) {
 	name := c.Param("name")
+	ctx := c.Request.Context()
 
-	id, err := strconv.ParseUint(name, 10, 32)
+	mediaFile, err := getMediaFile(ctx, name)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid attachment ID"})
-		return
-	}
-
-	var mediaFile models.MediaFile
-	if err := db.First(&mediaFile, uint(id)).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Attachment not found"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch attachment"})
-		}
+		c.JSON(http.StatusNotFound, gin.H{"error": "Attachment not found"})
 		return
 	}
 
@@ -160,45 +150,37 @@ func UpdateAttachment(c *gin.Context) {
 		return
 	}
 
-	mediaFile.Name = req.Spec.DisplayName
-	if err := db.Save(&mediaFile).Error; err != nil {
+	mediaFile.Spec.DisplayName = req.Spec.DisplayName
+	if err := updateExtension(ctx, mediaFile); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update attachment"})
 		return
 	}
 
-	if storage != nil {
-		url, _ := storage.GetURL(mediaFile.Path)
-		mediaFile.Path = url
+	if storage != nil && mediaFile.Spec.FilePath != "" {
+		urlStr, _ := storage.GetURL(mediaFile.Spec.FilePath)
+		mediaFile.Status.Permalink = urlStr
 	}
 
-	username, _ := c.Get("username")
-	c.JSON(http.StatusOK, toAttachment(mediaFile, username.(string)))
+	c.JSON(http.StatusOK, toAttachment(mediaFile))
 }
 
 func DeleteAttachment(c *gin.Context) {
 	name := c.Param("name")
+	ctx := c.Request.Context()
 
-	id, err := strconv.ParseUint(name, 10, 32)
+	mediaFile, err := getMediaFile(ctx, name)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid attachment ID"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "Attachment not found"})
 		return
 	}
 
-	var mediaFile models.MediaFile
-	if err := db.First(&mediaFile, uint(id)).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Attachment not found"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch attachment"})
+	if mediaFile.Spec.FilePath != "" {
+		if err := storage.Delete(mediaFile.Spec.FilePath); err != nil {
 		}
-		return
 	}
 
-	if err := storage.Delete(mediaFile.Path); err != nil {
-	}
-
-	if isImage(mediaFile.FileType) {
-		baseName := mediaFile.Name
+	if isImage(mediaFile.Spec.MimeType) {
+		baseName := mediaFile.Spec.DisplayName
 		ext := filepath.Ext(baseName)
 		baseName = baseName[:len(baseName)-len(ext)]
 		for _, size := range []string{"thumbnail", "medium", "large"} {
@@ -207,7 +189,12 @@ func DeleteAttachment(c *gin.Context) {
 		}
 	}
 
-	if err := db.Delete(&mediaFile).Error; err != nil {
+	gvk := resource.GroupVersionKind{
+		Group:   core.MediaFileGroup,
+		Version: core.MediaFileVersion,
+		Kind:    core.MediaFileKind,
+	}
+	if err := deleteExtension(ctx, name, gvk); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete attachment"})
 		return
 	}
@@ -256,34 +243,44 @@ func UploadAttachment(c *gin.Context) {
 		}
 
 		go func() {
-			if err := thumbnailService.GenerateThumbnails(c.Request.Context(), fullPath, relativePath); err != nil {
+			if err := thumbnailService.GenerateThumbnails(context.Background(), fullPath, relativePath); err != nil {
 				fmt.Printf("Failed to generate thumbnails: %v\n", err)
 			}
 		}()
 	}
 
-	userID, _ := c.Get("user_id")
 	username, _ := c.Get("username")
-	mediaFile := models.MediaFile{
-		Name:        header.Filename,
-		Path:        relativePath,
-		FileType:    contentType,
-		Size:        header.Size,
-		Width:       width,
-		Height:      height,
-		StorageType: "local",
-		UserID:      userID.(uint),
+	name := strconv.FormatInt(time.Now().UnixNano(), 10)
+
+	mediaType := getMediaType(contentType)
+
+	spec := core.MediaFileSpec{
+		DisplayName: header.Filename,
+		FileName:    header.Filename,
+		FilePath:    relativePath,
+		FileSize:    header.Size,
+		MimeType:    contentType,
+		MediaType:   mediaType,
+		Owner:       username.(string),
+		PolicyName:  "default",
+		UploadedAt:  time.Now(),
 	}
 
-	if err := db.Create(&mediaFile).Error; err != nil {
+	mediaFile, err := createMediaFile(c.Request.Context(), name, spec)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save file info"})
 		return
 	}
 
-	url, _ := storage.GetURL(mediaFile.Path)
-	mediaFile.Path = url
+	_ = width
+	_ = height
 
-	c.JSON(http.StatusOK, toAttachment(mediaFile, username.(string)))
+	if storage != nil {
+		urlStr, _ := storage.GetURL(mediaFile.Spec.FilePath)
+		mediaFile.Status.Permalink = urlStr
+	}
+
+	c.JSON(http.StatusOK, toAttachment(mediaFile))
 }
 
 func ExternalTransferAttachment(c *gin.Context) {
@@ -382,32 +379,43 @@ func ExternalTransferAttachment(c *gin.Context) {
 		}
 
 		go func() {
-			if err := thumbnailService.GenerateThumbnails(nil, fullPath, relativePath); err != nil {
+			if err := thumbnailService.GenerateThumbnails(context.Background(), fullPath, relativePath); err != nil {
 				fmt.Printf("Failed to generate thumbnails: %v\n", err)
 			}
 		}()
 	}
 
-	userID, _ := c.Get("user_id")
 	username, _ := c.Get("username")
-	mediaFile := models.MediaFile{
-		Name:        filename,
-		Path:        relativePath,
-		FileType:    contentType,
-		Size:        size,
-		Width:       width,
-		Height:      height,
-		StorageType: "local",
-		UserID:      userID.(uint),
+	name := strconv.FormatInt(time.Now().UnixNano(), 10)
+
+	mediaType := getMediaType(contentType)
+
+	spec := core.MediaFileSpec{
+		DisplayName: filename,
+		GroupName:   req.GroupName,
+		FileName:    filename,
+		FilePath:    relativePath,
+		FileSize:    size,
+		MimeType:    contentType,
+		MediaType:   mediaType,
+		Owner:       username.(string),
+		PolicyName:  req.PolicyName,
+		UploadedAt:  time.Now(),
 	}
 
-	if err := db.Create(&mediaFile).Error; err != nil {
+	mediaFile, err := createMediaFile(c.Request.Context(), name, spec)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save file info"})
 		return
 	}
 
-	fileURL, _ := storage.GetURL(mediaFile.Path)
-	mediaFile.Path = fileURL
+	_ = width
+	_ = height
 
-	c.JSON(http.StatusOK, toAttachment(mediaFile, username.(string)))
+	if storage != nil {
+		urlStr, _ := storage.GetURL(mediaFile.Spec.FilePath)
+		mediaFile.Status.Permalink = urlStr
+	}
+
+	c.JSON(http.StatusOK, toAttachment(mediaFile))
 }

@@ -6,10 +6,11 @@ import (
 	"sync"
 	"time"
 
-	"gorm.io/gorm"
-
-	"openolah/internal/models"
+	"openolah/internal/extension/resource"
+	"openolah/internal/extension/settings"
 )
+
+const SEOConfigMapName = "seo-settings"
 
 type SEOMetadata struct {
 	Title         string
@@ -48,18 +49,39 @@ const (
 )
 
 type SEOManager struct {
-	db       *gorm.DB
+	client   resource.ExtensionClient
 	cache    map[string]string
 	cacheMu  sync.RWMutex
 	cacheTTL time.Duration
 }
 
-func NewSEOManager(db *gorm.DB) *SEOManager {
+func NewSEOManager(client resource.ExtensionClient) *SEOManager {
 	return &SEOManager{
-		db:       db,
+		client:   client,
 		cache:    make(map[string]string),
 		cacheTTL: 1 * time.Hour,
 	}
+}
+
+func (s *SEOManager) getConfigMap(ctx context.Context) (*settings.ConfigMap, error) {
+	configMap := &settings.ConfigMap{}
+	err := s.client.Get(ctx, SEOConfigMapName, configMap)
+	if err != nil {
+		return nil, err
+	}
+	return configMap, nil
+}
+
+func (s *SEOManager) getOrCreateConfigMap(ctx context.Context) (*settings.ConfigMap, error) {
+	configMap, err := s.getConfigMap(ctx)
+	if err != nil {
+		configMap = settings.NewConfigMap(SEOConfigMapName)
+		configMap.Data = make(map[string]string)
+		if err := s.client.Create(ctx, configMap); err != nil {
+			return nil, err
+		}
+	}
+	return configMap, nil
 }
 
 func (s *SEOManager) GetSetting(ctx context.Context, key SEOKey) (string, error) {
@@ -72,41 +94,38 @@ func (s *SEOManager) GetSetting(ctx context.Context, key SEOKey) (string, error)
 	}
 	s.cacheMu.RUnlock()
 
-	var setting models.Setting
-	err := s.db.WithContext(ctx).Where("key = ?", key).First(&setting).Error
+	configMap, err := s.getConfigMap(ctx)
 	if err != nil {
-		if err == gorm.ErrRecordNotFound {
-			return "", nil
-		}
-		return "", err
+		return "", nil
 	}
 
+	if configMap.Data == nil {
+		return "", nil
+	}
+
+	value := configMap.Data[string(key)]
+
 	s.cacheMu.Lock()
-	s.cache[cacheKey] = setting.Value
+	s.cache[cacheKey] = value
 	s.cacheMu.Unlock()
 
-	return setting.Value, nil
+	return value, nil
 }
 
 func (s *SEOManager) SetSetting(ctx context.Context, key SEOKey, value string) error {
-	var setting models.Setting
-	err := s.db.WithContext(ctx).Where("key = ?", key).First(&setting).Error
-
-	if err == gorm.ErrRecordNotFound {
-		setting = models.Setting{
-			Key:   string(key),
-			Value: value,
-		}
-		if err := s.db.WithContext(ctx).Create(&setting).Error; err != nil {
-			return err
-		}
-	} else if err != nil {
+	configMap, err := s.getOrCreateConfigMap(ctx)
+	if err != nil {
 		return err
-	} else {
-		setting.Value = value
-		if err := s.db.WithContext(ctx).Save(&setting).Error; err != nil {
-			return err
-		}
+	}
+
+	if configMap.Data == nil {
+		configMap.Data = make(map[string]string)
+	}
+
+	configMap.Data[string(key)] = value
+
+	if err := s.client.Update(ctx, configMap); err != nil {
+		return err
 	}
 
 	s.cacheMu.Lock()

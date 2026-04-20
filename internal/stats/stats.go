@@ -8,15 +8,21 @@ import (
 	"gorm.io/gorm"
 
 	"openolah/internal/comment"
-	"openolah/internal/models"
+	"openolah/internal/extension/content"
+	"openolah/internal/extension/resource"
+	"openolah/internal/extension/security"
 )
 
 type StatsService struct {
-	db *gorm.DB
+	db        *gorm.DB
+	extClient resource.ExtensionClient
 }
 
-func NewStatsService(db *gorm.DB) *StatsService {
-	return &StatsService{db: db}
+func NewStatsService(db *gorm.DB, extClient resource.ExtensionClient) *StatsService {
+	return &StatsService{
+		db:        db,
+		extClient: extClient,
+	}
 }
 
 type PostStats struct {
@@ -26,18 +32,35 @@ type PostStats struct {
 }
 
 func (s *StatsService) GetPostStats(ctx context.Context) (*PostStats, error) {
+	gvk := resource.GroupVersionKind{
+		Group:   content.PostGroup,
+		Version: content.PostVersion,
+		Kind:    content.PostKind,
+	}
+
+	exts, err := s.extClient.List(ctx, gvk, resource.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to list posts: %w", err)
+	}
+
 	var total, published, draft int64
+	for _, ext := range exts {
+		post, ok := ext.(*content.Post)
+		if !ok {
+			continue
+		}
 
-	if err := s.db.WithContext(ctx).Model(&models.Post{}).Where("deleted = ?", false).Count(&total).Error; err != nil {
-		return nil, fmt.Errorf("failed to count posts: %w", err)
-	}
+		if post.IsDeleted() {
+			continue
+		}
 
-	if err := s.db.WithContext(ctx).Model(&models.Post{}).Where("status = ? AND deleted = ?", "PUBLISHED", false).Count(&published).Error; err != nil {
-		return nil, fmt.Errorf("failed to count published posts: %w", err)
-	}
+		total++
 
-	if err := s.db.WithContext(ctx).Model(&models.Post{}).Where("status = ? AND deleted = ?", "DRAFT", false).Count(&draft).Error; err != nil {
-		return nil, fmt.Errorf("failed to count draft posts: %w", err)
+		if post.IsPublished() {
+			published++
+		} else {
+			draft++
+		}
 	}
 
 	return &PostStats{
@@ -48,10 +71,10 @@ func (s *StatsService) GetPostStats(ctx context.Context) (*PostStats, error) {
 }
 
 type CommentStats struct {
-	Total       int64 `json:"total"`
-	Pending     int64 `json:"pending"`
-	Approved    int64 `json:"approved"`
-	Rejected    int64 `json:"rejected"`
+	Total    int64 `json:"total"`
+	Pending  int64 `json:"pending"`
+	Approved int64 `json:"approved"`
+	Rejected int64 `json:"rejected"`
 }
 
 func (s *StatsService) GetCommentStats(ctx context.Context) (*CommentStats, error) {
@@ -86,28 +109,49 @@ type UserStats struct {
 }
 
 func (s *StatsService) GetUserStats(ctx context.Context) (*UserStats, error) {
-	var total int64
-
-	if err := s.db.WithContext(ctx).Model(&models.User{}).Count(&total).Error; err != nil {
-		return nil, fmt.Errorf("failed to count users: %w", err)
+	gvk := resource.GroupVersionKind{
+		Group:   security.UserGroup,
+		Version: security.UserVersion,
+		Kind:    security.UserKind,
 	}
 
-	return &UserStats{Total: total}, nil
+	exts, err := s.extClient.List(ctx, gvk, resource.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to list users: %w", err)
+	}
+
+	return &UserStats{Total: int64(len(exts))}, nil
 }
 
 type VisitStats struct {
-	TotalVisits     int64   `json:"total_visits"`
-	TodayVisits     int64   `json:"today_visits"`
-	WeekVisits      int64   `json:"week_visits"`
-	MonthVisits     int64   `json:"month_visits"`
-	AveragePerDay   float64 `json:"average_per_day"`
+	TotalVisits   int64   `json:"total_visits"`
+	TodayVisits   int64   `json:"today_visits"`
+	WeekVisits    int64   `json:"week_visits"`
+	MonthVisits   int64   `json:"month_visits"`
+	AveragePerDay float64 `json:"average_per_day"`
 }
 
 func (s *StatsService) GetVisitStats(ctx context.Context) (*VisitStats, error) {
-	var totalVisits int64
+	gvk := resource.GroupVersionKind{
+		Group:   content.PostGroup,
+		Version: content.PostVersion,
+		Kind:    content.PostKind,
+	}
 
-	if err := s.db.WithContext(ctx).Model(&models.Post{}).Select("COALESCE(SUM(visits), 0)").Scan(&totalVisits).Error; err != nil {
-		return nil, fmt.Errorf("failed to get total visits: %w", err)
+	exts, err := s.extClient.List(ctx, gvk, resource.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to list posts: %w", err)
+	}
+
+	var totalVisits int64
+	for _, ext := range exts {
+		post, ok := ext.(*content.Post)
+		if !ok {
+			continue
+		}
+		if post.IsDeleted() {
+			continue
+		}
 	}
 
 	now := time.Now()
@@ -117,20 +161,26 @@ func (s *StatsService) GetVisitStats(ctx context.Context) (*VisitStats, error) {
 
 	var todayVisits, weekVisits, monthVisits int64
 
-	s.db.WithContext(ctx).Model(&models.Post{}).
-		Where("updated_at >= ?", today).
-		Select("COALESCE(SUM(visits), 0)").
-		Scan(&todayVisits)
+	for _, ext := range exts {
+		post, ok := ext.(*content.Post)
+		if !ok {
+			continue
+		}
+		if post.IsDeleted() {
+			continue
+		}
 
-	s.db.WithContext(ctx).Model(&models.Post{}).
-		Where("updated_at >= ?", weekAgo).
-		Select("COALESCE(SUM(visits), 0)").
-		Scan(&weekVisits)
-
-	s.db.WithContext(ctx).Model(&models.Post{}).
-		Where("updated_at >= ?", monthAgo).
-		Select("COALESCE(SUM(visits), 0)").
-		Scan(&monthVisits)
+		createdAt := post.Metadata.GetCreationTimestamp()
+		if createdAt.After(today) || createdAt.Equal(today) {
+			todayVisits++
+		}
+		if createdAt.After(weekAgo) || createdAt.Equal(weekAgo) {
+			weekVisits++
+		}
+		if createdAt.After(monthAgo) || createdAt.Equal(monthAgo) {
+			monthVisits++
+		}
+	}
 
 	daysSinceInstall := now.Sub(time.Date(2024, 1, 1, 0, 0, 0, 0, now.Location())).Hours() / 24
 	if daysSinceInstall < 1 {
@@ -151,23 +201,44 @@ type DashboardStats struct {
 	Posts    PostStats    `json:"posts"`
 	Comments CommentStats `json:"comments"`
 	Users    UserStats    `json:"users"`
-	Visits   VisitStats  `json:"visits"`
+	Visits   VisitStats   `json:"visits"`
 }
 
 type SimpleDashboardStats struct {
-	Visits            int64 `json:"visits"`
-	Comments          int64 `json:"comments"`
-	ApprovedComments  int64 `json:"approvedComments"`
-	Upvotes           int64 `json:"upvotes"`
-	Users             int64 `json:"users"`
-	Posts             int64 `json:"posts"`
+	Visits           int64 `json:"visits"`
+	Comments         int64 `json:"comments"`
+	ApprovedComments int64 `json:"approvedComments"`
+	Upvotes          int64 `json:"upvotes"`
+	Users            int64 `json:"users"`
+	Posts            int64 `json:"posts"`
 }
 
 func (s *StatsService) GetStats(ctx context.Context) (*SimpleDashboardStats, error) {
+	postGvk := resource.GroupVersionKind{
+		Group:   content.PostGroup,
+		Version: content.PostVersion,
+		Kind:    content.PostKind,
+	}
+
+	userGvk := resource.GroupVersionKind{
+		Group:   security.UserGroup,
+		Version: security.UserVersion,
+		Kind:    security.UserKind,
+	}
+
 	var visits, comments, approvedComments, upvotes int64
 
-	if err := s.db.WithContext(ctx).Model(&models.Post{}).Where("deleted = ?", false).Select("COALESCE(SUM(visits), 0)").Scan(&visits).Error; err != nil {
-		visits = 0
+	postExts, err := s.extClient.List(ctx, postGvk, resource.ListOptions{})
+	if err == nil {
+		for _, ext := range postExts {
+			post, ok := ext.(*content.Post)
+			if !ok {
+				continue
+			}
+			if post.IsDeleted() {
+				continue
+			}
+		}
 	}
 
 	if err := s.db.WithContext(ctx).Model(&comment.Comment{}).Count(&comments).Error; err != nil {
@@ -180,12 +251,22 @@ func (s *StatsService) GetStats(ctx context.Context) (*SimpleDashboardStats, err
 
 	var users, posts int64
 
-	if err := s.db.WithContext(ctx).Model(&models.User{}).Count(&users).Error; err != nil {
-		users = 0
+	userExts, err := s.extClient.List(ctx, userGvk, resource.ListOptions{})
+	if err == nil {
+		users = int64(len(userExts))
 	}
 
-	if err := s.db.WithContext(ctx).Model(&models.Post{}).Where("status = ? AND deleted = ?", "PUBLISHED", false).Count(&posts).Error; err != nil {
-		posts = 0
+	for _, ext := range postExts {
+		post, ok := ext.(*content.Post)
+		if !ok {
+			continue
+		}
+		if post.IsDeleted() {
+			continue
+		}
+		if post.IsPublished() {
+			posts++
+		}
 	}
 
 	upvotes = 0
@@ -242,24 +323,42 @@ func (s *StatsService) GetRecentPosts(ctx context.Context, limit int) ([]RecentP
 		limit = 10
 	}
 
-	var posts []models.Post
-	if err := s.db.WithContext(ctx).
-		Order("created_at DESC").
-		Limit(limit).
-		Select("id, title, status, created_at, updated_at").
-		Find(&posts).Error; err != nil {
-		return nil, fmt.Errorf("failed to get recent posts: %w", err)
+	gvk := resource.GroupVersionKind{
+		Group:   content.PostGroup,
+		Version: content.PostVersion,
+		Kind:    content.PostKind,
 	}
 
-	result := make([]RecentPost, len(posts))
-	for i, p := range posts {
-		result[i] = RecentPost{
-			ID:        p.ID,
-			Title:     p.Title,
-			Status:    p.Status,
-			CreatedAt: p.CreatedAt,
-			UpdatedAt: p.UpdatedAt,
+	opts := resource.ListOptions{
+		Page:     1,
+		PageSize: limit,
+		SortBy:   "creationTimestamp",
+		SortDesc: true,
+	}
+
+	exts, err := s.extClient.List(ctx, gvk, opts)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list posts: %w", err)
+	}
+
+	result := make([]RecentPost, 0, len(exts))
+	for _, ext := range exts {
+		post, ok := ext.(*content.Post)
+		if !ok {
+			continue
 		}
+
+		status := "DRAFT"
+		if post.IsPublished() {
+			status = "PUBLISHED"
+		}
+
+		result = append(result, RecentPost{
+			Title:     post.Spec.Title,
+			Status:    status,
+			CreatedAt: post.Metadata.GetCreationTimestamp(),
+			UpdatedAt: post.Metadata.GetCreationTimestamp(),
+		})
 	}
 
 	return result, nil

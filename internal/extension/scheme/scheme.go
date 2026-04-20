@@ -139,4 +139,11 @@ func registerCoreSchemes(mgr *resource.SchemeManager) {
 		core.AuthProviderSingular,
 		reflect.TypeOf(core.AuthProvider{}),
 	))
+
+	mgr.Register(resource.NewScheme(
+		resource.GroupVersionKind{Group: core.MediaFileGroup, Version: core.MediaFileVersion, Kind: core.MediaFileKind},
+		core.MediaFilePlural,
+		core.MediaFileSingular,
+		reflect.TypeOf(core.MediaFile{}),
+	))
 }

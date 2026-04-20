@@ -8,17 +8,16 @@ import (
 	"text/template"
 	"time"
 
-	"gorm.io/gorm"
-
-	"openolah/internal/models"
+	"openolah/internal/extension/content"
+	"openolah/internal/extension/resource"
 	"openolah/internal/queue"
 )
 
 const (
 	TaskTypeSitemapGenerate = "sitemap_generate"
-	SitemapFilePath          = "public/sitemap.xml"
-	SitemapMaxURLs           = 50000
-	SitemapMaxSize           = 50 * 1024 * 1024
+	SitemapFilePath         = "public/sitemap.xml"
+	SitemapMaxURLs          = 50000
+	SitemapMaxSize          = 50 * 1024 * 1024
 )
 
 type SitemapItem struct {
@@ -29,15 +28,15 @@ type SitemapItem struct {
 }
 
 type SitemapGenerator struct {
-	db       *gorm.DB
+	client   resource.ExtensionClient
 	queue    queue.Queue
 	siteURL  string
 	cacheTTL time.Duration
 }
 
-func NewSitemapGenerator(db *gorm.DB, q queue.Queue, siteURL string) *SitemapGenerator {
+func NewSitemapGenerator(client resource.ExtensionClient, q queue.Queue, siteURL string) *SitemapGenerator {
 	return &SitemapGenerator{
-		db:       db,
+		client:   client,
 		queue:    q,
 		siteURL:  siteURL,
 		cacheTTL: 24 * time.Hour,
@@ -60,14 +59,14 @@ func (s *SitemapGenerator) GenerateSync() error {
 		return fmt.Errorf("failed to collect sitemap items: %w", err)
 	}
 
-	xml, err := s.buildXML(items)
+	xmlData, err := s.buildXML(items)
 	if err != nil {
 		return fmt.Errorf("failed to build sitemap XML: %w", err)
 	}
 
 	oldContent, _ := os.ReadFile(SitemapFilePath)
 
-	if err := os.WriteFile(SitemapFilePath, []byte(xml), 0644); err != nil {
+	if err := os.WriteFile(SitemapFilePath, []byte(xmlData), 0644); err != nil {
 		if len(oldContent) > 0 {
 			os.WriteFile(SitemapFilePath, oldContent, 0644)
 		}
@@ -87,59 +86,149 @@ func (s *SitemapGenerator) collectItems(ctx context.Context) ([]SitemapItem, err
 		Priority:   1.0,
 	})
 
-	var posts []models.Post
-	if err := s.db.WithContext(ctx).Where("status = ?", "PUBLISHED").
-		Order("updated_at DESC").Limit(SitemapMaxURLs).Find(&posts).Error; err != nil {
+	postGVK := resource.GroupVersionKind{
+		Group:   content.PostGroup,
+		Version: content.PostVersion,
+		Kind:    content.PostKind,
+	}
+
+	postOpts := resource.ListOptions{
+		Labels: map[string]string{
+			content.PostLabelPublished: "true",
+		},
+		SortBy:   "metadata.creationTimestamp",
+		SortDesc: true,
+		Page:     1,
+		PageSize: SitemapMaxURLs,
+	}
+
+	posts, err := s.client.List(ctx, postGVK, postOpts)
+	if err != nil {
 		return nil, err
 	}
 
-	for _, post := range posts {
+	for _, ext := range posts {
+		post, ok := ext.(*content.Post)
+		if !ok {
+			continue
+		}
+
+		lastMod := time.Now()
+		if post.Status.LastModifyTime != nil {
+			lastMod = *post.Status.LastModifyTime
+		} else {
+			lastMod = post.Metadata.CreationTimestamp
+		}
+
 		items = append(items, SitemapItem{
-			Loc:        s.siteURL + "/post/" + post.Slug,
-			LastMod:    post.UpdatedAt,
+			Loc:        s.siteURL + "/post/" + post.Spec.Slug,
+			LastMod:    lastMod,
 			ChangeFreq: "weekly",
 			Priority:   0.8,
 		})
 	}
 
-	var pages []models.Page
-	if err := s.db.WithContext(ctx).Where("status = ?", "PUBLISHED").
-		Order("updated_at DESC").Limit(SitemapMaxURLs).Find(&pages).Error; err != nil {
+	pageGVK := resource.GroupVersionKind{
+		Group:   content.SinglePageGroup,
+		Version: content.SinglePageVersion,
+		Kind:    content.SinglePageKind,
+	}
+
+	pageOpts := resource.ListOptions{
+		Labels: map[string]string{
+			content.PostLabelPublished: "true",
+		},
+		SortBy:   "metadata.creationTimestamp",
+		SortDesc: true,
+		Page:     1,
+		PageSize: SitemapMaxURLs,
+	}
+
+	pages, err := s.client.List(ctx, pageGVK, pageOpts)
+	if err != nil {
 		return nil, err
 	}
 
-	for _, page := range pages {
+	for _, ext := range pages {
+		page, ok := ext.(*content.SinglePage)
+		if !ok {
+			continue
+		}
+
+		lastMod := time.Now()
+		if page.Status.LastModifyTime != nil {
+			lastMod = *page.Status.LastModifyTime
+		} else {
+			lastMod = page.Metadata.CreationTimestamp
+		}
+
 		items = append(items, SitemapItem{
-			Loc:        s.siteURL + "/page/" + page.Slug,
-			LastMod:    page.UpdatedAt,
+			Loc:        s.siteURL + "/page/" + page.Spec.Slug,
+			LastMod:    lastMod,
 			ChangeFreq: "monthly",
 			Priority:   0.6,
 		})
 	}
 
-	var categories []models.Category
-	if err := s.db.WithContext(ctx).Find(&categories).Error; err != nil {
+	categoryGVK := resource.GroupVersionKind{
+		Group:   content.CategoryGroup,
+		Version: content.CategoryVersion,
+		Kind:    content.CategoryKind,
+	}
+
+	categoryOpts := resource.ListOptions{
+		Page:     1,
+		PageSize: SitemapMaxURLs,
+	}
+
+	categories, err := s.client.List(ctx, categoryGVK, categoryOpts)
+	if err != nil {
 		return nil, err
 	}
 
-	for _, category := range categories {
+	for _, ext := range categories {
+		category, ok := ext.(*content.Category)
+		if !ok {
+			continue
+		}
+
+		lastMod := category.Metadata.CreationTimestamp
+
 		items = append(items, SitemapItem{
-			Loc:        s.siteURL + "/category/" + category.Slug,
-			LastMod:    category.UpdatedAt,
+			Loc:        s.siteURL + "/category/" + category.Spec.Slug,
+			LastMod:    lastMod,
 			ChangeFreq: "weekly",
 			Priority:   0.7,
 		})
 	}
 
-	var tags []models.Tag
-	if err := s.db.WithContext(ctx).Find(&tags).Error; err != nil {
+	tagGVK := resource.GroupVersionKind{
+		Group:   content.TagGroup,
+		Version: content.TagVersion,
+		Kind:    content.TagKind,
+	}
+
+	tagOpts := resource.ListOptions{
+		Page:     1,
+		PageSize: SitemapMaxURLs,
+	}
+
+	tags, err := s.client.List(ctx, tagGVK, tagOpts)
+	if err != nil {
 		return nil, err
 	}
 
-	for _, tag := range tags {
+	for _, ext := range tags {
+		tag, ok := ext.(*content.Tag)
+		if !ok {
+			continue
+		}
+
+		lastMod := tag.Metadata.CreationTimestamp
+
 		items = append(items, SitemapItem{
-			Loc:        s.siteURL + "/tag/" + tag.Slug,
-			LastMod:    tag.UpdatedAt,
+			Loc:        s.siteURL + "/tag/" + tag.Spec.Slug,
+			LastMod:    lastMod,
 			ChangeFreq: "weekly",
 			Priority:   0.5,
 		})

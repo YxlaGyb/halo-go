@@ -8,9 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"gorm.io/gorm"
-
-	"openolah/internal/models"
+	"openolah/internal/extension/content"
+	"openolah/internal/extension/resource"
 	"openolah/internal/queue"
 )
 
@@ -47,7 +46,7 @@ type RSSChannel struct {
 }
 
 type RSSGenerator struct {
-	db          *gorm.DB
+	client      resource.ExtensionClient
 	queue       queue.Queue
 	siteURL     string
 	siteName    string
@@ -55,9 +54,9 @@ type RSSGenerator struct {
 	cacheTTL    time.Duration
 }
 
-func NewRSSGenerator(db *gorm.DB, q queue.Queue, siteURL, siteName, description string) *RSSGenerator {
+func NewRSSGenerator(client resource.ExtensionClient, q queue.Queue, siteURL, siteName, description string) *RSSGenerator {
 	return &RSSGenerator{
-		db:          db,
+		client:      client,
 		queue:       q,
 		siteURL:     siteURL,
 		siteName:    siteName,
@@ -84,14 +83,14 @@ func (r *RSSGenerator) GenerateSync() error {
 		return fmt.Errorf("failed to collect RSS items: %w", err)
 	}
 
-	xml, err := r.buildXML(items)
+	xmlData, err := r.buildXML(items)
 	if err != nil {
 		return fmt.Errorf("failed to build RSS XML: %w", err)
 	}
 
 	oldContent, _ := os.ReadFile(RSSFilePath)
 
-	if err := os.WriteFile(RSSFilePath, []byte(xml), 0644); err != nil {
+	if err := os.WriteFile(RSSFilePath, []byte(xmlData), 0644); err != nil {
 		if len(oldContent) > 0 {
 			os.WriteFile(RSSFilePath, oldContent, 0644)
 		}
@@ -104,30 +103,56 @@ func (r *RSSGenerator) GenerateSync() error {
 func (r *RSSGenerator) collectItems(ctx context.Context) ([]RSSItem, error) {
 	var items []RSSItem
 
-	var posts []models.Post
-	if err := r.db.WithContext(ctx).Where("status = ?", "PUBLISHED").
-		Preload("Categories").
-		Order("created_at DESC").Limit(RSSMaxItems).Find(&posts).Error; err != nil {
+	gvk := resource.GroupVersionKind{
+		Group:   content.PostGroup,
+		Version: content.PostVersion,
+		Kind:    content.PostKind,
+	}
+
+	opts := resource.ListOptions{
+		Labels: map[string]string{
+			content.PostLabelPublished: "true",
+		},
+		SortBy:   "metadata.creationTimestamp",
+		SortDesc: true,
+		Page:     1,
+		PageSize: RSSMaxItems,
+	}
+
+	exts, err := r.client.List(ctx, gvk, opts)
+	if err != nil {
 		return nil, err
 	}
 
-	for _, post := range posts {
-		description := post.Summary
-		if description == "" && len(post.Content) > 200 {
-			description = post.Content[:200] + "..."
+	for _, ext := range exts {
+		post, ok := ext.(*content.Post)
+		if !ok {
+			continue
+		}
+
+		description := post.Status.Excerpt
+		if description == "" && post.Spec.Excerpt.Raw != "" {
+			description = post.Spec.Excerpt.Raw
 		}
 
 		category := ""
-		if len(post.Categories) > 0 {
-			category = post.Categories[0].Name
+		if len(post.Spec.Categories) > 0 {
+			category = post.Spec.Categories[0]
+		}
+
+		pubDate := time.Now()
+		if post.Spec.PublishTime != nil {
+			pubDate = *post.Spec.PublishTime
+		} else {
+			pubDate = post.Metadata.CreationTimestamp
 		}
 
 		items = append(items, RSSItem{
-			Title:       post.Title,
-			Link:        r.siteURL + "/post/" + post.Slug,
+			Title:       post.Spec.Title,
+			Link:        r.siteURL + "/post/" + post.Spec.Slug,
 			Description: description,
-			PubDate:     post.CreatedAt,
-			Guid:        r.siteURL + "/post/" + post.Slug,
+			PubDate:     pubDate,
+			Guid:        r.siteURL + "/post/" + post.Spec.Slug,
 			Category:    category,
 		})
 	}
