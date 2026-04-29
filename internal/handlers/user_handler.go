@@ -48,8 +48,13 @@ func convertDBUserToHaloFormat(user UserModel) map[string]interface{} {
 		displayName = user.Username
 	}
 
+	apiVersion := security.UserVersion
+	if security.UserGroup != "" {
+		apiVersion = security.UserGroup + "/" + security.UserVersion
+	}
+
 	return map[string]interface{}{
-		"apiVersion": security.UserGroup + "/" + security.UserVersion,
+		"apiVersion": apiVersion,
 		"kind":       security.UserKind,
 		"metadata": map[string]interface{}{
 			"name":              user.Username,
@@ -89,41 +94,82 @@ type UpdateUserRequest struct {
 	Avatar   string `json:"avatar"`
 }
 
+func buildUserRoleObject(roleName string) map[string]interface{} {
+	return map[string]interface{}{
+		"apiVersion": "v1alpha1",
+		"kind":       "Role",
+		"metadata": map[string]interface{}{
+			"name": roleName,
+		},
+	}
+}
+
+func buildListedUser(user UserModel) map[string]interface{} {
+	roleName := user.Role
+	if roleName == "" {
+		roleName = "author"
+	}
+	return map[string]interface{}{
+		"user":  convertDBUserToHaloFormat(user),
+		"roles": []interface{}{buildUserRoleObject(roleName)},
+	}
+}
+
 func ListUsers(c *gin.Context) {
-	opts := resource.ListOptions{
-		Page:     parseIntQuery(c, "page", 1),
-		PageSize: parseIntQuery(c, "size", 100),
+	page := parseIntQuery(c, "page", 1)
+	pageSize := parseIntQuery(c, "size", 100)
+
+	var users []UserModel
+	var total int64
+
+	if err := db.Model(&UserModel{}).Count(&total).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch users"})
+		return
 	}
 
-	users, err := listUsers(c.Request.Context(), opts)
-	if err != nil {
+	offset := (page - 1) * pageSize
+	if err := db.Offset(offset).Limit(pageSize).Find(&users).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch users"})
 		return
 	}
 
 	items := make([]interface{}, len(users))
 	for i, user := range users {
-		items[i] = convertUserToHaloFormat(user)
+		items[i] = buildListedUser(user)
 	}
 
+	totalPages := int(total) / pageSize
+	if int(total)%pageSize > 0 {
+		totalPages++
+	}
+	hasNext := int64(page*pageSize) < total
+	hasPrevious := page > 1
+
 	c.JSON(http.StatusOK, gin.H{
-		"items": items,
-		"total": len(users),
-		"page":  opts.Page,
-		"size":  opts.PageSize,
+		"items":       items,
+		"total":       total,
+		"page":        page,
+		"size":        pageSize,
+		"first":       page == 1,
+		"last":        !hasNext,
+		"hasNext":     hasNext,
+		"hasPrevious": hasPrevious,
+		"hasNextPage": hasNext,
+		"hasPrevPage": hasPrevious,
+		"totalPages":  totalPages,
 	})
 }
 
 func GetUser(c *gin.Context) {
 	name := c.Param("id")
 
-	user, err := getUser(c.Request.Context(), name)
+	user, err := getUserFromDB(name)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		return
 	}
 
-	c.JSON(http.StatusOK, convertUserToHaloFormat(*user))
+	c.JSON(http.StatusOK, buildListedUser(*user))
 }
 
 func GetCurrentUser(c *gin.Context) {
@@ -171,7 +217,7 @@ func GetCurrentUser(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"user":  convertDBUserToHaloFormat(*user),
+		"user": convertDBUserToHaloFormat(*user),
 		"roles": []gin.H{
 			{
 				"apiVersion": "v1alpha1",
@@ -373,7 +419,7 @@ func GetUserPermissions(c *gin.Context) {
 				},
 			},
 		},
-		"uiPermissions": []string{"*"},
+		"uiPermissions": []string{},
 	})
 }
 
@@ -388,8 +434,13 @@ func convertUserToHaloFormat(user security.User) map[string]interface{} {
 		role = "author"
 	}
 
+	apiVersion := security.UserVersion
+	if security.UserGroup != "" {
+		apiVersion = security.UserGroup + "/" + security.UserVersion
+	}
+
 	return map[string]interface{}{
-		"apiVersion": security.UserGroup + "/" + security.UserVersion,
+		"apiVersion": apiVersion,
 		"kind":       security.UserKind,
 		"metadata": map[string]interface{}{
 			"name":              username,

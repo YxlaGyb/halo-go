@@ -58,7 +58,7 @@ func createCategory(ctx context.Context, name string, spec content.CategorySpec)
 }
 
 func getCategory(ctx context.Context, name string) (*content.Category, error) {
-	cat := &content.Category{}
+	cat := content.NewCategory("")
 	if err := getExtension(ctx, name, cat); err != nil {
 		return nil, err
 	}
@@ -94,7 +94,7 @@ func createTag(ctx context.Context, name string, spec content.TagSpec) (*content
 }
 
 func getTag(ctx context.Context, name string) (*content.Tag, error) {
-	tag := &content.Tag{}
+	tag := content.NewTag("")
 	if err := getExtension(ctx, name, tag); err != nil {
 		return nil, err
 	}
@@ -472,7 +472,7 @@ func createComment(ctx context.Context, name string, spec content.CommentSpec) (
 }
 
 func getComment(ctx context.Context, name string) (*content.Comment, error) {
-	comment := &content.Comment{}
+	comment := content.NewComment("")
 	if err := getExtension(ctx, name, comment); err != nil {
 		return nil, err
 	}
@@ -508,7 +508,7 @@ func createMediaFile(ctx context.Context, name string, spec core.MediaFileSpec) 
 }
 
 func getMediaFile(ctx context.Context, name string) (*core.MediaFile, error) {
-	mf := &core.MediaFile{}
+	mf := core.NewMediaFile("")
 	if err := getExtension(ctx, name, mf); err != nil {
 		return nil, err
 	}
@@ -544,7 +544,7 @@ func createSnapshot(ctx context.Context, name string, spec content.SnapshotSpec)
 }
 
 func getSnapshot(ctx context.Context, name string) (*content.Snapshot, error) {
-	snap := &content.Snapshot{}
+	snap := content.NewSnapshot("")
 	if err := getExtension(ctx, name, snap); err != nil {
 		return nil, err
 	}
@@ -580,9 +580,15 @@ func createSinglePage(ctx context.Context, name string, spec content.SinglePageS
 }
 
 func getSinglePage(ctx context.Context, name string) (*content.SinglePage, error) {
-	page := &content.SinglePage{}
+	page := content.NewSinglePage("")
 	if err := getExtension(ctx, name, page); err != nil {
 		return nil, err
+	}
+	if page.Metadata.Labels == nil {
+		page.Metadata.Labels = make(map[string]string)
+	}
+	if page.Metadata.Annotations == nil {
+		page.Metadata.Annotations = make(map[string]string)
 	}
 	return page, nil
 }

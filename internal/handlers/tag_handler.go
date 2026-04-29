@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"openolah/internal/extension/content"
 	"openolah/internal/extension/resource"
@@ -37,7 +38,8 @@ func CreateTag(c *gin.Context) {
 		APIVersion string `json:"apiVersion"`
 		Kind       string `json:"kind"`
 		Metadata   struct {
-			Name string `json:"name"`
+			Name         string `json:"name"`
+			GenerateName string `json:"generateName"`
 		} `json:"metadata"`
 		Spec struct {
 			DisplayName string `json:"displayName"`
@@ -54,8 +56,11 @@ func CreateTag(c *gin.Context) {
 
 	name := req.Metadata.Name
 	if name == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
-		return
+		if req.Metadata.GenerateName != "" {
+			name = req.Metadata.GenerateName + uuid.New().String()
+		} else {
+			name = uuid.New().String()
+		}
 	}
 
 	spec := content.TagSpec{

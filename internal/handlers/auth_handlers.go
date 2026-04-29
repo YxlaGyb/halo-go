@@ -32,7 +32,7 @@ type LoginRequest struct {
 }
 
 type AuthResponse struct {
-	Token string       `json:"token"`
+	Token string        `json:"token"`
 	User  security.User `json:"user"`
 }
 
@@ -121,10 +121,15 @@ func Login(c *gin.Context) {
 		displayName = user.Username
 	}
 
+	loginAPIVersion := security.UserVersion
+	if security.UserGroup != "" {
+		loginAPIVersion = security.UserGroup + "/" + security.UserVersion
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"token": token,
 		"user": gin.H{
-			"apiVersion": security.UserGroup + "/" + security.UserVersion,
+			"apiVersion": loginAPIVersion,
 			"kind":       security.UserKind,
 			"metadata": gin.H{
 				"name":              user.Username,

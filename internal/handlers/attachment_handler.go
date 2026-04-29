@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -54,6 +55,8 @@ func toAttachment(mf *core.MediaFile) Attachment {
 		permalink = mf.Spec.FilePath
 	}
 
+	thumbnails := buildThumbnailMap(mf)
+
 	return Attachment{
 		APIVersion: core.MediaFileGroup + "/" + core.MediaFileVersion,
 		Kind:       core.MediaFileKind,
@@ -65,7 +68,7 @@ func toAttachment(mf *core.MediaFile) Attachment {
 		Spec: AttachmentSpec{
 			DisplayName: mf.Spec.DisplayName,
 			GroupName:   mf.Spec.GroupName,
-			MediaType:   mf.Spec.MediaType,
+			MediaType:   mf.Spec.MimeType,
 			OwnerName:   mf.Spec.Owner,
 			PolicyName:  mf.Spec.PolicyName,
 			Size:        mf.Spec.FileSize,
@@ -73,9 +76,31 @@ func toAttachment(mf *core.MediaFile) Attachment {
 		},
 		Status: AttachmentStatus{
 			Permalink:  permalink,
-			Thumbnails: nil,
+			Thumbnails: thumbnails,
 		},
 	}
+}
+
+func buildThumbnailMap(mf *core.MediaFile) map[string]string {
+	if mf.Spec.FilePath == "" {
+		return nil
+	}
+
+	ext := filepath.Ext(mf.Spec.FilePath)
+	baseName := strings.TrimSuffix(filepath.Base(mf.Spec.FilePath), ext)
+
+	thumbnails := make(map[string]string)
+	sizes := map[string]string{
+		"S":  "thumbnail",
+		"M":  "medium",
+		"L":  "large",
+		"XL": "large",
+	}
+	for key, size := range sizes {
+		thumbPath := fmt.Sprintf("/uploads/thumbnails/%s_%s.jpg", baseName, size)
+		thumbnails[key] = thumbPath
+	}
+	return thumbnails
 }
 
 func ListAttachments(c *gin.Context) {

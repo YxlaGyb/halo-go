@@ -18,9 +18,10 @@ func (r *PageRouter) Register(engine *gin.Engine, deps *router.Dependencies) {
 	{
 		content.GET("/singlepages", handlers.ListPages)
 		content.POST("/singlepages", handlers.CreatePage)
-		content.GET("/singlepages/:name", handlers.GetPage)
-		content.PUT("/singlepages/:name", handlers.UpdatePage)
-		content.PATCH("/singlepages/:name", handlers.PatchPage)
-		content.DELETE("/singlepages/:name", handlers.DeletePage)
+		content.GET("/singlepages/:id", handlers.GetPage)
+		content.GET("/singlepages/:id/content", handlers.GetPageSnapshotContent)
+		content.PUT("/singlepages/:id", handlers.UpdatePageFull)
+		content.PATCH("/singlepages/:id", handlers.PatchPage)
+		content.DELETE("/singlepages/:id", handlers.DeletePage)
 	}
 }

@@ -26,8 +26,9 @@ type PostRequestPost struct {
 }
 
 type PostRequestMeta struct {
-	Name        string            `json:"name"`
-	Annotations map[string]string `json:"annotations,omitempty"`
+	Name         string            `json:"name"`
+	GenerateName string            `json:"generateName,omitempty"`
+	Annotations  map[string]string `json:"annotations,omitempty"`
 }
 
 type PostRequestSpec struct {
@@ -62,6 +63,7 @@ func ListPosts(c *gin.Context) {
 	opts := resource.ListOptions{
 		Page:     parseIntQuery(c, "page", 1),
 		PageSize: parseIntQuery(c, "size", 20),
+		Labels:   parseLabelSelector(c.Query("labelSelector")),
 	}
 
 	posts, totalCount, err := listPosts(c.Request.Context(), opts)
@@ -119,7 +121,11 @@ func CreatePost(c *gin.Context) {
 	username, _ := c.Get("username")
 	name := req.Post.Metadata.Name
 	if name == "" {
-		name = uuid.New().String()
+		if req.Post.Metadata.GenerateName != "" {
+			name = req.Post.Metadata.GenerateName + uuid.New().String()
+		} else {
+			name = uuid.New().String()
+		}
 	}
 
 	publish := req.Post.Spec.Publish
@@ -156,6 +162,7 @@ func CreatePost(c *gin.Context) {
 	post := content.NewPost(name)
 	post.Spec = spec
 	post.Metadata.Annotations = req.Post.Metadata.Annotations
+	post.Metadata.GetLabels()[content.PostLabelDeleted] = "false"
 
 	if err := createExtension(c.Request.Context(), post); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create post"})
@@ -216,6 +223,69 @@ func UpdatePost(c *gin.Context) {
 		post.Spec.Publish = true
 		now := time.Now()
 		post.Spec.PublishTime = &now
+	}
+
+	if err := updateExtension(c.Request.Context(), post); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, convertPostToHaloFormat(*post))
+}
+
+// UpdatePostContentApi handles PUT /apis/content.halo.run/v1alpha1/posts/{name}
+// Content API sends a full Post object directly (not wrapped in {post, content})
+func UpdatePostContentApi(c *gin.Context) {
+	name := c.Param("id")
+
+	post, err := getPost(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "post not found"})
+		return
+	}
+
+	var incoming content.Post
+	if err := c.ShouldBindJSON(&incoming); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Replace user-facing spec fields from the incoming post
+	// Preserve internal fields like Owner, HeadSnapshot, BaseSnapshot, ReleaseSnapshot
+	post.Spec.Title = incoming.Spec.Title
+	post.Spec.Slug = incoming.Spec.Slug
+	post.Spec.Categories = incoming.Spec.Categories
+	post.Spec.Tags = incoming.Spec.Tags
+	post.Spec.AllowComment = incoming.Spec.AllowComment
+	post.Spec.Visible = incoming.Spec.Visible
+	post.Spec.Cover = incoming.Spec.Cover
+	post.Spec.Deleted = incoming.Spec.Deleted
+	post.Spec.Pinned = incoming.Spec.Pinned
+	post.Spec.Priority = incoming.Spec.Priority
+	post.Spec.Template = incoming.Spec.Template
+	post.Spec.Excerpt = incoming.Spec.Excerpt
+
+	if incoming.Spec.Publish && !post.Spec.Publish {
+		post.Spec.Publish = true
+		now := time.Now()
+		post.Spec.PublishTime = &now
+	}
+
+	// Sync deleted label with Spec.Deleted
+	if incoming.Spec.Deleted {
+		post.SetRecycled(true)
+	} else {
+		post.SetRecycled(false)
+	}
+
+	// Merge annotations
+	if incoming.Metadata != nil && incoming.Metadata.Annotations != nil {
+		if post.Metadata.Annotations == nil {
+			post.Metadata.Annotations = make(map[string]string)
+		}
+		for k, v := range incoming.Metadata.Annotations {
+			post.Metadata.Annotations[k] = v
+		}
 	}
 
 	if err := updateExtension(c.Request.Context(), post); err != nil {
@@ -363,17 +433,32 @@ func GetPostHeadContent(c *gin.Context) {
 	}
 
 	if post.Spec.HeadSnapshot == "" {
-		c.JSON(http.StatusOK, gin.H{"content": ""})
+		c.JSON(http.StatusOK, gin.H{
+			"snapshotName": nil,
+			"raw":          "",
+			"content":      "",
+			"rawType":      "HTML",
+		})
 		return
 	}
 
 	snap, err := getSnapshot(c.Request.Context(), post.Spec.HeadSnapshot)
 	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"content": ""})
+		c.JSON(http.StatusOK, gin.H{
+			"snapshotName": post.Spec.HeadSnapshot,
+			"raw":          "",
+			"content":      "",
+			"rawType":      "HTML",
+		})
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"content": snap.Spec.Content})
+	c.JSON(http.StatusOK, gin.H{
+		"snapshotName": post.Spec.HeadSnapshot,
+		"raw":          snap.Spec.RawContent,
+		"content":      snap.Spec.Content,
+		"rawType":      snap.Spec.RawType,
+	})
 }
 
 func getPost(ctx context.Context, name string) (*content.Post, error) {
@@ -383,6 +468,43 @@ func getPost(ctx context.Context, name string) (*content.Post, error) {
 	if err := getExtension(ctx, name, post); err != nil {
 		return nil, err
 	}
+
+	// Ensure deleted label exists
+	labels := post.Metadata.GetLabels()
+	if _, exists := labels[content.PostLabelDeleted]; !exists {
+		if post.Spec.Deleted {
+			labels[content.PostLabelDeleted] = "true"
+		} else {
+			labels[content.PostLabelDeleted] = "false"
+		}
+		if err := updateExtension(ctx, post); err != nil {
+			return nil, fmt.Errorf("failed to update post labels: %w", err)
+		}
+	}
+
+	// Auto-create empty snapshot for posts without content
+	if post.Spec.HeadSnapshot == "" {
+		snapshotName := uuid.New().String()
+		snapshot := content.NewSnapshot(snapshotName)
+		snapshot.Spec.SubjectRef = content.Ref{
+			Group:   content.PostGroup,
+			Version: content.PostVersion,
+			Kind:    content.PostKind,
+			Name:    name,
+		}
+		snapshot.Spec.RawType = "HTML"
+
+		if err := createExtension(ctx, snapshot); err != nil {
+			return nil, fmt.Errorf("failed to create empty snapshot: %w", err)
+		}
+
+		post.Spec.HeadSnapshot = snapshotName
+		post.Spec.BaseSnapshot = snapshotName
+		if err := updateExtension(ctx, post); err != nil {
+			return nil, fmt.Errorf("failed to update post with snapshot: %w", err)
+		}
+	}
+
 	return post, nil
 }
 
@@ -529,18 +651,150 @@ func convertPostToHaloFormat(post content.Post) map[string]interface{} {
 			"labels":            post.Metadata.Labels,
 		},
 		"spec": map[string]interface{}{
-			"title":        post.Spec.Title,
-			"slug":         post.Spec.Slug,
-			"publish":      post.Spec.Publish,
-			"publishTime":  post.Spec.PublishTime,
-			"categories":   post.Spec.Categories,
-			"tags":         post.Spec.Tags,
-			"allowComment": post.Spec.AllowComment,
-			"excerpt":      post.Spec.Excerpt,
+			"title":           post.Spec.Title,
+			"slug":            post.Spec.Slug,
+			"publish":         post.Spec.Publish,
+			"publishTime":     post.Spec.PublishTime,
+			"headSnapshot":    post.Spec.HeadSnapshot,
+			"baseSnapshot":    post.Spec.BaseSnapshot,
+			"releaseSnapshot": post.Spec.ReleaseSnapshot,
+			"categories":      post.Spec.Categories,
+			"tags":            post.Spec.Tags,
+			"allowComment":    post.Spec.AllowComment,
+			"excerpt":         post.Spec.Excerpt,
+			"cover":           post.Spec.Cover,
+			"deleted":         post.Spec.Deleted,
+			"visible":         post.Spec.Visible,
 		},
 		"status": map[string]interface{}{
 			"phase":     status,
 			"permalink": post.Status.Permalink,
 		},
 	}
+}
+
+func GetPostReleaseContent(c *gin.Context) {
+	name := c.Param("id")
+
+	post, err := getPost(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "post not found"})
+		return
+	}
+
+	if post.Spec.ReleaseSnapshot == "" {
+		c.JSON(http.StatusOK, contentWrapper("", "", "", ""))
+		return
+	}
+
+	snap, err := getSnapshot(c.Request.Context(), post.Spec.ReleaseSnapshot)
+	if err != nil {
+		c.JSON(http.StatusOK, contentWrapper("", "", "", ""))
+		return
+	}
+
+	c.JSON(http.StatusOK, contentWrapper(
+		snap.Metadata.Name, snap.Spec.RawContent, snap.Spec.Content, snap.Spec.RawType,
+	))
+}
+
+func UpdatePostContent(c *gin.Context) {
+	name := c.Param("id")
+
+	post, err := getPost(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "post not found"})
+		return
+	}
+
+	var req ContentUpdateParam
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	username, _ := c.Get("username")
+	owner := fmt.Sprintf("%v", username)
+
+	snapName := uuid.New().String()
+	snap := content.NewSnapshot(snapName)
+	now := time.Now()
+	snap.Spec = content.SnapshotSpec{
+		SubjectRef: content.Ref{
+			Group:   content.PostGroup,
+			Version: content.PostVersion,
+			Kind:    content.PostKind,
+			Name:    name,
+		},
+		RawContent:     req.Raw,
+		Content:        req.Content,
+		RawType:        req.RawType,
+		Owner:          owner,
+		LastModifyTime: &now,
+	}
+
+	if err := createExtension(c.Request.Context(), snap); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create snapshot"})
+		return
+	}
+
+	post.Spec.HeadSnapshot = snapName
+
+	if err := updateExtension(c.Request.Context(), post); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, convertPostToHaloFormat(*post))
+}
+
+func ListPostSnapshots(c *gin.Context) {
+	name := c.Param("id")
+
+	post, err := getPost(c.Request.Context(), name)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "post not found"})
+		return
+	}
+
+	opts := resource.ListOptions{
+		Page:     parseIntQuery(c, "page", 1),
+		PageSize: parseIntQuery(c, "size", 100),
+	}
+
+	snaps, err := listSnapshots(c.Request.Context(), opts)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Filter snapshots that belong to this post
+	items := make([]interface{}, 0)
+	for _, snap := range snaps {
+		if snap.Spec.SubjectRef.Name != name {
+			continue
+		}
+		items = append(items, map[string]interface{}{
+			"metadata": map[string]interface{}{
+				"name":              snap.Metadata.Name,
+				"creationTimestamp": snap.Metadata.CreationTimestamp,
+				"labels":            snap.Metadata.Labels,
+				"annotations":       snap.Metadata.Annotations,
+			},
+			"spec": map[string]interface{}{
+				"subjectRef": map[string]interface{}{
+					"group":   snap.Spec.SubjectRef.Group,
+					"version": snap.Spec.SubjectRef.Version,
+					"kind":    snap.Spec.SubjectRef.Kind,
+					"name":    snap.Spec.SubjectRef.Name,
+				},
+				"rawType": snap.Spec.RawType,
+				"owner":   snap.Spec.Owner,
+			},
+		})
+	}
+
+	_ = post
+
+	c.JSON(http.StatusOK, items)
 }

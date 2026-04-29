@@ -18,12 +18,12 @@ func (r *PostRouter) Register(engine *gin.Engine, deps *router.Dependencies) {
 	{
 		content.GET("/posts", handlers.ListPosts)
 		content.POST("/posts", handlers.CreatePost)
-		content.GET("/posts/:name", handlers.GetPost)
-		content.PUT("/posts/:name", handlers.UpdatePost)
-		content.PATCH("/posts/:name", handlers.PatchPost)
-		content.DELETE("/posts/:name", handlers.DeletePost)
-		content.PUT("/posts/:name/publish", handlers.PublishPost)
-		content.PUT("/posts/:name/unpublish", handlers.UnpublishPost)
-		content.GET("/posts/:name/head-content", handlers.GetPostHeadContent)
+		content.GET("/posts/:id", handlers.GetPost)
+		content.PUT("/posts/:id", handlers.UpdatePostContentApi)
+		content.PATCH("/posts/:id", handlers.PatchPost)
+		content.DELETE("/posts/:id", handlers.DeletePost)
+		content.PUT("/posts/:id/publish", handlers.PublishPost)
+		content.PUT("/posts/:id/unpublish", handlers.UnpublishPost)
+		content.GET("/posts/:id/head-content", handlers.GetPostHeadContent)
 	}
 }

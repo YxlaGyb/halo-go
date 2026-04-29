@@ -21,8 +21,8 @@ func (r *AttachmentRouter) Register(engine *gin.Engine, deps *router.Dependencie
 		protected.GET("/attachments", handlers.ListAttachments)
 		protected.POST("/attachments/upload", handlers.UploadAttachment)
 		protected.POST("/attachments/-/upload-from-url", handlers.ExternalTransferAttachment)
-		protected.GET("/attachments/:id", handlers.GetAttachment)
-		protected.PUT("/attachments/:id", handlers.UpdateAttachment)
-		protected.DELETE("/attachments/:id", handlers.DeleteAttachment)
+		protected.GET("/attachments/:name", handlers.GetAttachment)
+		protected.PUT("/attachments/:name", handlers.UpdateAttachment)
+		protected.DELETE("/attachments/:name", handlers.DeleteAttachment)
 	}
 }

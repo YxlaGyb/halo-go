@@ -32,6 +32,7 @@ func (s *LocalStorage) Save(file *UploadFile) (string, error) {
 	if ext == "" && file.Name != "" {
 		ext = strings.TrimPrefix(filepath.Ext(file.Name), ".")
 	}
+	ext = strings.TrimPrefix(ext, ".")
 	if ext == "" {
 		ext = "bin"
 	}

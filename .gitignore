@@ -7,6 +7,10 @@ build/
 node_modules/
 ui/
 
-# vscode
+# github
 .trae/
 *.code-workspace
+.github/
+
+# Docs
+*.md

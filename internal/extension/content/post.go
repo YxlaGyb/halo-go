@@ -8,17 +8,27 @@ import (
 )
 
 const (
-	PostGroup   = "content.halo.run"
-	PostVersion = "v1alpha1"
-	PostKind    = "Post"
-	PostPlural  = "posts"
+	PostGroup    = "content.halo.run"
+	PostVersion  = "v1alpha1"
+	PostKind     = "Post"
+	PostPlural   = "posts"
 	PostSingular = "post"
+
+	PostLabelPublished         = "content.halo.run/published"
+	PostLabelDeleted           = "content.halo.run/deleted"
+	PostLabelOwner             = "content.halo.run/owner"
+	PostLabelVisible           = "content.halo.run/visible"
+	PostLabelPreferredEditor   = "content.halo.run/preferred-editor"
+	PostLabelArchiveYear       = "content.halo.run/archive-year"
+	PostLabelArchiveMonth      = "content.halo.run/archive-month"
+	PostLabelArchiveDay        = "content.halo.run/archive-day"
+	PostLabelSchedulingPublish = "content.halo.run/scheduling-publish"
 )
 
 type Post struct {
 	resource.BaseExtension `json:",inline"`
-	Spec   PostSpec   `json:"spec"`
-	Status PostStatus `json:"status,omitempty"`
+	Spec                   PostSpec   `json:"spec"`
+	Status                 PostStatus `json:"status,omitempty"`
 }
 
 func (p *Post) DeepCopy() resource.Extension {
@@ -29,38 +39,38 @@ func (p *Post) DeepCopy() resource.Extension {
 }
 
 type PostSpec struct {
-	Title           string                   `json:"title"`
-	Slug            string                   `json:"slug"`
-	ReleaseSnapshot string                   `json:"releaseSnapshot,omitempty"`
-	HeadSnapshot    string                   `json:"headSnapshot,omitempty"`
-	BaseSnapshot    string                   `json:"baseSnapshot,omitempty"`
-	Owner           string                   `json:"owner,omitempty"`
-	Template        string                   `json:"template,omitempty"`
-	Cover           string                   `json:"cover,omitempty"`
-	Deleted         bool                     `json:"deleted"`
-	Publish         bool                     `json:"publish"`
-	PublishTime     *time.Time               `json:"publishTime,omitempty"`
-	Pinned          bool                     `json:"pinned"`
-	AllowComment    bool                     `json:"allowComment"`
-	Visible         VisibleEnum              `json:"visible"`
-	Priority        int                      `json:"priority"`
-	Excerpt         PostExcerpt              `json:"excerpt"`
-	Categories      []string                 `json:"categories,omitempty"`
-	Tags            []string                 `json:"tags,omitempty"`
-	HtmlMetas       []map[string]string      `json:"htmlMetas,omitempty"`
+	Title           string              `json:"title"`
+	Slug            string              `json:"slug"`
+	ReleaseSnapshot string              `json:"releaseSnapshot,omitempty"`
+	HeadSnapshot    string              `json:"headSnapshot,omitempty"`
+	BaseSnapshot    string              `json:"baseSnapshot,omitempty"`
+	Owner           string              `json:"owner,omitempty"`
+	Template        string              `json:"template,omitempty"`
+	Cover           string              `json:"cover,omitempty"`
+	Deleted         bool                `json:"deleted"`
+	Publish         bool                `json:"publish"`
+	PublishTime     *time.Time          `json:"publishTime,omitempty"`
+	Pinned          bool                `json:"pinned"`
+	AllowComment    bool                `json:"allowComment"`
+	Visible         VisibleEnum         `json:"visible"`
+	Priority        int                 `json:"priority"`
+	Excerpt         PostExcerpt         `json:"excerpt"`
+	Categories      []string            `json:"categories,omitempty"`
+	Tags            []string            `json:"tags,omitempty"`
+	HtmlMetas       []map[string]string `json:"htmlMetas,omitempty"`
 }
 
 type PostStatus struct {
-	Phase          string        `json:"phase,omitempty"`
-	Conditions     []Condition   `json:"conditions,omitempty"`
-	Permalink      string        `json:"permalink,omitempty"`
-	Excerpt        string        `json:"excerpt,omitempty"`
-	InProgress     bool          `json:"inProgress,omitempty"`
-	CommentsCount  int           `json:"commentsCount,omitempty"`
-	Contributors   []string      `json:"contributors,omitempty"`
-	HideFromList   bool          `json:"hideFromList,omitempty"`
-	LastModifyTime *time.Time    `json:"lastModifyTime,omitempty"`
-	ObservedVersion int64        `json:"observedVersion,omitempty"`
+	Phase           string      `json:"phase,omitempty"`
+	Conditions      []Condition `json:"conditions,omitempty"`
+	Permalink       string      `json:"permalink,omitempty"`
+	Excerpt         string      `json:"excerpt,omitempty"`
+	InProgress      bool        `json:"inProgress,omitempty"`
+	CommentsCount   int         `json:"commentsCount,omitempty"`
+	Contributors    []string    `json:"contributors,omitempty"`
+	HideFromList    bool        `json:"hideFromList,omitempty"`
+	LastModifyTime  *time.Time  `json:"lastModifyTime,omitempty"`
+	ObservedVersion int64       `json:"observedVersion,omitempty"`
 }
 
 type PostExcerpt struct {
@@ -87,21 +97,10 @@ const (
 type PostPhase string
 
 const (
-	PostPhaseDraft          PostPhase = "DRAFT"
+	PostPhaseDraft           PostPhase = "DRAFT"
 	PostPhasePendingApproval PostPhase = "PENDING_APPROVAL"
-	PostPhasePublished      PostPhase = "PUBLISHED"
-	PostPhaseFailed         PostPhase = "FAILED"
-)
-
-const (
-	PostLabelPublished      = "content.halo.run/published"
-	PostLabelDeleted        = "content.halo.run/deleted"
-	PostLabelOwner          = "content.halo.run/owner"
-	PostLabelVisible        = "content.halo.run/visible"
-	PostLabelArchiveYear    = "content.halo.run/archive-year"
-	PostLabelArchiveMonth   = "content.halo.run/archive-month"
-	PostLabelArchiveDay     = "content.halo.run/archive-day"
-	PostLabelSchedulingPublish = "content.halo.run/scheduling-publish"
+	PostPhasePublished       PostPhase = "PUBLISHED"
+	PostPhaseFailed          PostPhase = "FAILED"
 )
 
 func NewPost(name string) *Post {
@@ -161,7 +160,7 @@ func (p *Post) SetRecycled(recycled bool) {
 	if recycled {
 		labels[PostLabelDeleted] = "true"
 	} else {
-		delete(labels, PostLabelDeleted)
+		labels[PostLabelDeleted] = "false"
 	}
 }
 

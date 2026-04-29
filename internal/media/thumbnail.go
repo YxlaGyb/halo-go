@@ -78,6 +78,8 @@ func (s *ThumbnailService) generateThumbnailsSync(sourcePath, relativePath strin
 	}
 
 	baseName := strings.TrimSuffix(filepath.Base(relativePath), filepath.Ext(relativePath))
+	// Remove any remaining leading dot from double-dot filenames
+	baseName = strings.TrimRight(baseName, ".")
 
 	for sizeName, size := range s.defaultSizes {
 		thumb := imaging.Thumbnail(srcImage, size.Width, size.Height, imaging.Lanczos)
