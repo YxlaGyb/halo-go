@@ -15,20 +15,13 @@ import (
 func NewDB(cfg *config.Config, log *zap.Logger) (*gorm.DB, error) {
 	var dialector gorm.Dialector
 
-	log.Info("Database driver class name", zap.String("driver", cfg.Spring.Datasource.DriverClassName))
-	log.Info("Database URL", zap.String("url", cfg.Spring.Datasource.Url))
-
 	switch cfg.Spring.Datasource.DriverClassName {
 	case "mysql":
 		dialector = mysql.Open(cfg.Spring.Datasource.Url)
 	case "postgresql", "postgres":
 		dialector = postgres.Open(cfg.Spring.Datasource.Url)
-	case "sqlite", "":
-		dbPath := "./data/openolah.db"
-		if cfg.Spring.Datasource.Url != "" {
-			dbPath = cfg.Spring.Datasource.Url
-		}
-		dialector = sqlite.Open(dbPath)
+	case "sqlite":
+		dialector = sqlite.Open(cfg.Spring.Datasource.Url)
 	default:
 		return nil, fmt.Errorf("unsupported database driver: %s", cfg.Spring.Datasource.DriverClassName)
 	}

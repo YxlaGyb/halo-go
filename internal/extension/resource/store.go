@@ -24,6 +24,7 @@ type ExtensionStore interface {
 	Create(ctx context.Context, ext Extension) error
 	Get(ctx context.Context, name string, gvk GroupVersionKind, dest Extension) error
 	List(ctx context.Context, gvk GroupVersionKind, opts ListOptions) ([]Extension, error)
+	Count(ctx context.Context, gvk GroupVersionKind, opts ListOptions) (int64, error)
 	Update(ctx context.Context, ext Extension) error
 	Delete(ctx context.Context, name string, gvk GroupVersionKind) error
 	WithTx(tx *gorm.DB) ExtensionStore
@@ -93,6 +94,24 @@ func (s *PostgresExtensionStore) Get(ctx context.Context, name string, gvk Group
 
 	dest.GetMetadata().Version = record.Version
 	return nil
+}
+
+func (s *PostgresExtensionStore) Count(ctx context.Context, gvk GroupVersionKind, opts ListOptions) (int64, error) {
+	prefix := s.buildPrefix(gvk)
+	query := s.db.WithContext(ctx).Model(&ExtensionStoreRecord{}).
+		Where("name LIKE ?", prefix+"%")
+
+	if len(opts.Labels) > 0 {
+		for k, v := range opts.Labels {
+			query = query.Where("data->'metadata'->'labels'->>? = ?", k, v)
+		}
+	}
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return 0, fmt.Errorf("failed to count extensions: %w", err)
+	}
+	return total, nil
 }
 
 func (s *PostgresExtensionStore) List(ctx context.Context, gvk GroupVersionKind, opts ListOptions) ([]Extension, error) {
@@ -205,10 +224,11 @@ func (s *PostgresExtensionStore) WithTx(tx *gorm.DB) ExtensionStore {
 }
 
 func (s *PostgresExtensionStore) buildKey(ext Extension) string {
+	apiVersion := ext.GetAPIVersion()
 	return s.buildKeyFromParts(
 		GroupVersionKind{
-			Group:   ext.GetAPIVersion(),
-			Version: ext.GetAPIVersion(),
+			Group:   extGroupVersion(apiVersion),
+			Version: extVersion(apiVersion),
 			Kind:    ext.GetKind(),
 		},
 		ext.GetMetadata().Name,

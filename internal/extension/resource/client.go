@@ -8,6 +8,7 @@ type ExtensionClient interface {
 	Create(ctx context.Context, ext Extension) error
 	Get(ctx context.Context, name string, dest Extension) error
 	List(ctx context.Context, gvk GroupVersionKind, opts ListOptions) ([]Extension, error)
+	Count(ctx context.Context, gvk GroupVersionKind, opts ListOptions) (int64, error)
 	Update(ctx context.Context, ext Extension) error
 	Delete(ctx context.Context, name string, gvk GroupVersionKind) error
 }
@@ -39,6 +40,10 @@ func (c *DefaultExtensionClient) Get(ctx context.Context, name string, dest Exte
 
 func (c *DefaultExtensionClient) List(ctx context.Context, gvk GroupVersionKind, opts ListOptions) ([]Extension, error) {
 	return c.store.List(ctx, gvk, opts)
+}
+
+func (c *DefaultExtensionClient) Count(ctx context.Context, gvk GroupVersionKind, opts ListOptions) (int64, error) {
+	return c.store.Count(ctx, gvk, opts)
 }
 
 func (c *DefaultExtensionClient) Update(ctx context.Context, ext Extension) error {

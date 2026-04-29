@@ -374,10 +374,7 @@ func ListAnnotationSettings(c *gin.Context) {
 		items[i] = convertAnnotationSettingToHaloFormat(s)
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"items": items,
-		"total": len(settingsList),
-	})
+	c.JSON(http.StatusOK, items)
 }
 
 func GetAnnotationSetting(c *gin.Context) {

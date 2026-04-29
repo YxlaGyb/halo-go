@@ -28,11 +28,24 @@ func (s *Snapshot) DeepCopy() resource.Extension {
 }
 
 type SnapshotSpec struct {
-	RawContent   string    `json:"rawContent,omitempty"`
-	Content      string    `json:"content,omitempty"`
-	RawType      string    `json:"rawType,omitempty"`
-	PublishTime  *time.Time `json:"publishTime,omitempty"`
-	Owner        string    `json:"owner,omitempty"`
+	SubjectRef      Ref        `json:"subjectRef,omitempty"`
+	RawContent      string     `json:"rawContent,omitempty"`
+	RawPatch        string     `json:"rawPatch,omitempty"`
+	Content         string     `json:"content,omitempty"`
+	ContentPatch    string     `json:"contentPatch,omitempty"`
+	RawType         string     `json:"rawType,omitempty"`
+	ParentSnapshot  string     `json:"parentSnapshotName,omitempty"`
+	PublishTime     *time.Time `json:"publishTime,omitempty"`
+	Owner           string     `json:"owner,omitempty"`
+	Contributors    []string   `json:"contributors,omitempty"`
+	LastModifyTime  *time.Time `json:"lastModifyTime,omitempty"`
+}
+
+type Ref struct {
+	Group   string `json:"group,omitempty"`
+	Version string `json:"version,omitempty"`
+	Kind    string `json:"kind,omitempty"`
+	Name    string `json:"name"`
 }
 
 func NewSnapshot(name string) *Snapshot {

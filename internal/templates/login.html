@@ -315,7 +315,19 @@
                         localStorage.setItem('token', result.data.token);
                         var redirectUri = urlParams.get('redirect_uri');
                         if (redirectUri) {
-                            window.location.href = decodeURIComponent(redirectUri);
+                            try {
+                                var redirectUrl = new URL(decodeURIComponent(redirectUri));
+                                if (redirectUrl.host === window.location.host) {
+                                    window.location.href = redirectUrl.pathname + redirectUrl.search + redirectUrl.hash;
+                                } else {
+                                    redirectUrl.pathname = '/console/';
+                                    redirectUrl.search = '';
+                                    redirectUrl.hash = '';
+                                    window.location.href = redirectUrl.toString();
+                                }
+                            } catch (e) {
+                                window.location.href = '/console/';
+                            }
                         } else {
                             window.location.href = '/console/';
                         }

@@ -1,66 +1,33 @@
 package main
 
 import (
+	"database/sql"
 	"fmt"
 	"log"
 
-	"github.com/spf13/viper"
+	_ "github.com/mattn/go-sqlite3"
 )
 
-type Config struct {
-	Server  ServerConfig  `mapstructure:"server"`
-	Spring  SpringConfig  `mapstructure:"spring"`
-	Logging LoggingConfig `mapstructure:"logging"`
-}
-
-type ServerConfig struct {
-	Port int    `mapstructure:"port"`
-	Mode string `mapstructure:"mode"`
-}
-
-type SpringConfig struct {
-	Datasource DatasourceConfig `mapstructure:"datasource"`
-	Redis      RedisConfig      `mapstructure:"redis"`
-}
-
-type DatasourceConfig struct {
-	Url             string `mapstructure:"url"`
-	DriverClassName string `mapstructure:"driver-class-name"`
-}
-
-type RedisConfig struct {
-	Host string `mapstructure:"host"`
-	Port int    `mapstructure:"port"`
-}
-
-type LoggingConfig struct {
-	Level struct {
-		Root string `mapstructure:"root"`
-	} `mapstructure:"level"`
-	File struct {
-		Name string `mapstructure:"name"`
-	} `mapstructure:"file"`
-}
-
 func main() {
-	viper.SetConfigName("application")
-	viper.SetConfigType("yaml")
-	viper.AddConfigPath("configs/")
-	viper.AddConfigPath(".")
-	
-	viper.AutomaticEnv()
-
-	if err := viper.ReadInConfig(); err != nil {
-		log.Fatalf("Error reading config file, %s", err)
+	db, err := sql.Open("sqlite3", "openolah.db")
+	if err != nil {
+		log.Fatal(err)
 	}
+	defer db.Close()
 
-	var config Config
-	if err := viper.Unmarshal(&config); err != nil {
-		log.Fatalf("Unable to decode into struct, %v", err)
+	tables, err := db.Query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;")
+	if err != nil {
+		log.Fatal(err)
 	}
+	defer tables.Close()
 
-	fmt.Printf("Driver Class Name: '%s'\n", config.Spring.Datasource.DriverClassName)
-	fmt.Printf("URL: '%s'\n", config.Spring.Datasource.Url)
-	fmt.Printf("Server Port: %d\n", config.Server.Port)
-	fmt.Printf("Server Mode: %s\n", config.Server.Mode)
+	fmt.Println("Database tables created successfully:")
+	var tableName string
+	for tables.Next() {
+		err = tables.Scan(&tableName)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("  - %s\n", tableName)
+	}
 }

@@ -14,15 +14,48 @@ import (
 )
 
 type PostRequest struct {
-	Title       string   `json:"title"`
-	Slug        string   `json:"slug"`
-	Content     string   `json:"content"`
-	Status      string   `json:"status"`
-	Categories  []string `json:"categories"`
-	Tags        []string `json:"tags"`
-	Thumbnail   string   `json:"thumbnail"`
-	Excerpt     string   `json:"excerpt"`
-	AllowComment bool    `json:"allowComment"`
+	Post    PostRequestPost    `json:"post"`
+	Content PostRequestContent `json:"content"`
+}
+
+type PostRequestPost struct {
+	APIVersion string          `json:"apiVersion"`
+	Kind       string          `json:"kind"`
+	Metadata   PostRequestMeta `json:"metadata"`
+	Spec       PostRequestSpec `json:"spec"`
+}
+
+type PostRequestMeta struct {
+	Name        string            `json:"name"`
+	Annotations map[string]string `json:"annotations,omitempty"`
+}
+
+type PostRequestSpec struct {
+	Title        string             `json:"title"`
+	Slug         string             `json:"slug"`
+	Template     string             `json:"template"`
+	Cover        string             `json:"cover"`
+	Deleted      bool               `json:"deleted"`
+	Publish      bool               `json:"publish"`
+	Pinned       bool               `json:"pinned"`
+	AllowComment bool               `json:"allowComment"`
+	Visible      string             `json:"visible"`
+	Priority     int                `json:"priority"`
+	Excerpt      PostRequestExcerpt `json:"excerpt"`
+	Categories   []string           `json:"categories"`
+	Tags         []string           `json:"tags"`
+	HtmlMetas    []interface{}      `json:"htmlMetas"`
+}
+
+type PostRequestExcerpt struct {
+	AutoGenerate bool   `json:"autoGenerate"`
+	Raw          string `json:"raw"`
+}
+
+type PostRequestContent struct {
+	Raw     string `json:"raw"`
+	Content string `json:"content"`
+	RawType string `json:"rawType"`
 }
 
 func ListPosts(c *gin.Context) {
@@ -31,7 +64,7 @@ func ListPosts(c *gin.Context) {
 		PageSize: parseIntQuery(c, "size", 20),
 	}
 
-	posts, err := listPosts(c.Request.Context(), opts)
+	posts, totalCount, err := listPosts(c.Request.Context(), opts)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -39,14 +72,28 @@ func ListPosts(c *gin.Context) {
 
 	items := make([]interface{}, len(posts))
 	for i, post := range posts {
-		items[i] = convertPostToHaloFormat(post)
+		item, err := convertToListedPost(c.Request.Context(), post)
+		if err != nil {
+			items[i] = convertPostToHaloFormat(post)
+			continue
+		}
+		items[i] = item
 	}
 
+	page := opts.Page
+	size := opts.PageSize
+	hasNext := int64(page*size) < totalCount
+	hasPrevious := page > 1
+
 	c.JSON(http.StatusOK, gin.H{
-		"items": items,
-		"total": len(posts),
-		"page":  opts.Page,
-		"size":  opts.PageSize,
+		"items":       items,
+		"total":       totalCount,
+		"page":        page,
+		"size":        size,
+		"hasNext":     hasNext,
+		"hasPrevious": hasPrevious,
+		"hasNextPage": hasNext,
+		"hasPrevPage": hasPrevious,
 	})
 }
 
@@ -70,42 +117,75 @@ func CreatePost(c *gin.Context) {
 	}
 
 	username, _ := c.Get("username")
-	name := uuid.New().String()
-
-	if req.Status == "" {
-		req.Status = "DRAFT"
+	name := req.Post.Metadata.Name
+	if name == "" {
+		name = uuid.New().String()
 	}
 
-	publish := req.Status == "PUBLISHED"
+	publish := req.Post.Spec.Publish
 	var publishTime *time.Time
 	if publish {
 		now := time.Now()
 		publishTime = &now
 	}
 
+	visible := content.VisiblePublic
+	if req.Post.Spec.Visible != "" {
+		visible = content.VisibleEnum(req.Post.Spec.Visible)
+	}
+
 	spec := content.PostSpec{
-		Title:        req.Title,
-		Slug:         req.Slug,
+		Title:        req.Post.Spec.Title,
+		Slug:         req.Post.Spec.Slug,
 		Owner:        fmt.Sprintf("%v", username),
-		Deleted:      false,
+		Deleted:      req.Post.Spec.Deleted,
 		Publish:      publish,
 		PublishTime:  publishTime,
-		AllowComment: req.AllowComment,
-		Visible:      content.VisiblePublic,
-		Categories:   req.Categories,
-		Tags:         req.Tags,
+		AllowComment: req.Post.Spec.AllowComment,
+		Visible:      visible,
+		Pinned:       req.Post.Spec.Pinned,
+		Priority:     req.Post.Spec.Priority,
+		Categories:   req.Post.Spec.Categories,
+		Tags:         req.Post.Spec.Tags,
 		Excerpt: content.PostExcerpt{
-			AutoGenerate: true,
-			Raw:          req.Excerpt,
+			AutoGenerate: req.Post.Spec.Excerpt.AutoGenerate,
+			Raw:          req.Post.Spec.Excerpt.Raw,
 		},
 	}
 
 	post := content.NewPost(name)
 	post.Spec = spec
+	post.Metadata.Annotations = req.Post.Metadata.Annotations
 
 	if err := createExtension(c.Request.Context(), post); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create post"})
 		return
+	}
+
+	if req.Content.Raw != "" || req.Content.Content != "" {
+		snapshotName := uuid.New().String()
+		snapshot := content.NewSnapshot(snapshotName)
+		snapshot.Spec.SubjectRef = content.Ref{
+			Group:   content.PostGroup,
+			Version: content.PostVersion,
+			Kind:    content.PostKind,
+			Name:    name,
+		}
+		snapshot.Spec.RawContent = req.Content.Raw
+		snapshot.Spec.Content = req.Content.Content
+		snapshot.Spec.RawType = req.Content.RawType
+
+		if err := createExtension(c.Request.Context(), snapshot); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create snapshot"})
+			return
+		}
+
+		post.Spec.HeadSnapshot = snapshotName
+		post.Spec.BaseSnapshot = snapshotName
+		if err := updateExtension(c.Request.Context(), post); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update post snapshot"})
+			return
+		}
 	}
 
 	c.JSON(http.StatusCreated, convertPostToHaloFormat(*post))
@@ -126,13 +206,13 @@ func UpdatePost(c *gin.Context) {
 		return
 	}
 
-	post.Spec.Title = req.Title
-	post.Spec.Slug = req.Slug
-	post.Spec.Categories = req.Categories
-	post.Spec.Tags = req.Tags
-	post.Spec.AllowComment = req.AllowComment
+	post.Spec.Title = req.Post.Spec.Title
+	post.Spec.Slug = req.Post.Spec.Slug
+	post.Spec.Categories = req.Post.Spec.Categories
+	post.Spec.Tags = req.Post.Spec.Tags
+	post.Spec.AllowComment = req.Post.Spec.AllowComment
 
-	if req.Status == "PUBLISHED" && !post.Spec.Publish {
+	if req.Post.Spec.Publish && !post.Spec.Publish {
 		post.Spec.Publish = true
 		now := time.Now()
 		post.Spec.PublishTime = &now
@@ -298,21 +378,29 @@ func GetPostHeadContent(c *gin.Context) {
 
 func getPost(ctx context.Context, name string) (*content.Post, error) {
 	post := &content.Post{}
+	post.APIVersion = content.PostGroup + "/" + content.PostVersion
+	post.Kind = content.PostKind
 	if err := getExtension(ctx, name, post); err != nil {
 		return nil, err
 	}
 	return post, nil
 }
 
-func listPosts(ctx context.Context, opts resource.ListOptions) ([]content.Post, error) {
+func listPosts(ctx context.Context, opts resource.ListOptions) ([]content.Post, int64, error) {
 	gvk := resource.GroupVersionKind{
 		Group:   content.PostGroup,
 		Version: content.PostVersion,
 		Kind:    content.PostKind,
 	}
+
+	total, err := extClient.Count(ctx, gvk, opts)
+	if err != nil {
+		return nil, 0, err
+	}
+
 	exts, err := listExtensions(ctx, gvk, opts)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	posts := make([]content.Post, 0, len(exts))
 	for _, ext := range exts {
@@ -320,7 +408,110 @@ func listPosts(ctx context.Context, opts resource.ListOptions) ([]content.Post, 
 			posts = append(posts, *post)
 		}
 	}
-	return posts, nil
+	return posts, total, nil
+}
+
+func convertToListedPost(ctx context.Context, post content.Post) (map[string]interface{}, error) {
+	postMap := convertPostToHaloFormat(post)
+
+	// resolve categories
+	categories := make([]map[string]interface{}, 0)
+	for _, catName := range post.Spec.Categories {
+		cat, err := getCategory(ctx, catName)
+		if err != nil {
+			continue
+		}
+		categories = append(categories, map[string]interface{}{
+			"apiVersion": content.CategoryGroup + "/" + content.CategoryVersion,
+			"kind":       content.CategoryKind,
+			"metadata": map[string]interface{}{
+				"name":              cat.Metadata.Name,
+				"creationTimestamp": cat.Metadata.CreationTimestamp,
+			},
+			"spec": map[string]interface{}{
+				"displayName":  cat.Spec.DisplayName,
+				"slug":         cat.Spec.Slug,
+				"description":  cat.Spec.Description,
+				"cover":        cat.Spec.Cover,
+				"template":     cat.Spec.Template,
+				"priority":     cat.Spec.Priority,
+				"parentName":   cat.Spec.ParentName,
+				"hideFromList": cat.Spec.HideFromList,
+				"children":     cat.Spec.Children,
+			},
+			"status": map[string]interface{}{
+				"permalink": cat.Status.Permalink,
+			},
+		})
+	}
+
+	// resolve tags
+	tags := make([]map[string]interface{}, 0)
+	for _, tagName := range post.Spec.Tags {
+		tag, err := getTag(ctx, tagName)
+		if err != nil {
+			continue
+		}
+		tags = append(tags, map[string]interface{}{
+			"apiVersion": content.TagGroup + "/" + content.TagVersion,
+			"kind":       content.TagKind,
+			"metadata": map[string]interface{}{
+				"name":              tag.Metadata.Name,
+				"creationTimestamp": tag.Metadata.CreationTimestamp,
+			},
+			"spec": map[string]interface{}{
+				"displayName": tag.Spec.DisplayName,
+				"slug":        tag.Spec.Slug,
+				"color":       tag.Spec.Color,
+				"cover":       tag.Spec.Cover,
+			},
+			"status": map[string]interface{}{
+				"permalink": tag.Status.Permalink,
+			},
+		})
+	}
+
+	// resolve owner / contributors
+	ownerName := post.GetOwner()
+	owner := map[string]interface{}{
+		"name":        ownerName,
+		"displayName": ownerName,
+		"avatar":      "",
+	}
+	contributors := []map[string]interface{}{owner}
+
+	if ownerName != "" {
+		user, err := getUser(ctx, ownerName)
+		if err == nil {
+			displayName := user.Spec.DisplayName
+			if displayName == "" {
+				displayName = ownerName
+			}
+			owner = map[string]interface{}{
+				"name":        user.Metadata.Name,
+				"displayName": displayName,
+				"avatar":      user.Spec.Avatar,
+			}
+			contributors = []map[string]interface{}{owner}
+		}
+	}
+
+	result := map[string]interface{}{
+		"post":         postMap,
+		"categories":   categories,
+		"tags":         tags,
+		"contributors": contributors,
+		"owner":        owner,
+		"stats": map[string]interface{}{
+			"upvote":          0,
+			"downvote":        0,
+			"visit":           0,
+			"comment":         0,
+			"approvedComment": 0,
+		},
+	}
+
+	return result, nil
 }
 
 func convertPostToHaloFormat(post content.Post) map[string]interface{} {

@@ -12,9 +12,12 @@ import (
 	"openolah/internal/extension/scheme"
 	"openolah/internal/handlers"
 	"openolah/internal/router"
+	"openolah/internal/router/api"
 	"openolah/internal/router/console"
 	"openolah/internal/router/content"
+	"openolah/internal/router/migration"
 	"openolah/internal/router/public"
+	"openolah/internal/router/root"
 	routerSetup "openolah/internal/router/setup"
 	"openolah/internal/router/uc"
 	"openolah/internal/router/ui"
@@ -104,6 +107,9 @@ func initServices(db *gorm.DB, r *gin.Engine) *router.Dependencies {
 
 func registerAllRoutes(registry *router.Registry, db *gorm.DB) {
 	registry.Register(
+		api.NewAPIRouter(),
+		root.NewPreviewRouter(),
+		root.NewActuatorRouter(),
 		routerSetup.NewSetupRouter(db),
 		ui.NewConsoleRouter(),
 		ui.NewPublicRouter(),
@@ -127,6 +133,7 @@ func registerAllRoutes(registry *router.Registry, db *gorm.DB) {
 		console.NewAuthProviderRouter(),
 		console.NewExtensionRouter(),
 		console.NewStatsRouter(),
+		console.NewSystemConfigRouter(),
 	)
 
 	registry.Register(
@@ -146,6 +153,10 @@ func registerAllRoutes(registry *router.Registry, db *gorm.DB) {
 		uc.NewNotificationRouter(),
 		uc.NewStorageRouter(),
 		uc.NewSettingRouter(),
+	)
+
+	registry.Register(
+		migration.NewBackupRouter(),
 	)
 }
 

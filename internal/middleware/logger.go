@@ -19,7 +19,7 @@ func Logger(logger *zap.Logger, cfg *config.Config) gin.HandlerFunc {
 		status := c.Writer.Status()
 		
 		if cfg != nil && cfg.Debug.ErrorsOnly {
-			if status >= 400 {
+			if status >= 500 {
 				cost := time.Since(start)
 				logger.Error("Request Error",
 					zap.Int("status", status),

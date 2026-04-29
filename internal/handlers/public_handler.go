@@ -15,7 +15,7 @@ func ListPublicPosts(c *gin.Context) {
 		PageSize: parseIntQuery(c, "size", 20),
 	}
 
-	posts, err := listPosts(c.Request.Context(), opts)
+	posts, _, err := listPosts(c.Request.Context(), opts)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -133,7 +133,7 @@ func ListPublicPostsByCategory(c *gin.Context) {
 		PageSize: parseIntQuery(c, "size", 20),
 	}
 
-	posts, err := listPosts(c.Request.Context(), opts)
+	posts, _, err := listPosts(c.Request.Context(), opts)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -166,7 +166,7 @@ func ListPublicPostsByTag(c *gin.Context) {
 		PageSize: parseIntQuery(c, "size", 20),
 	}
 
-	posts, err := listPosts(c.Request.Context(), opts)
+	posts, _, err := listPosts(c.Request.Context(), opts)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

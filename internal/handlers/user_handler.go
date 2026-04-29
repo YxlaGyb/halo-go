@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -10,6 +11,62 @@ import (
 	"openolah/internal/extension/resource"
 	"openolah/internal/extension/security"
 )
+
+type UserModel struct {
+	ID          uint      `gorm:"primaryKey"`
+	Username    string    `gorm:"column:username"`
+	Email       string    `gorm:"column:email"`
+	Password    string    `gorm:"column:password"`
+	Nickname    string    `gorm:"column:nickname"`
+	Avatar      string    `gorm:"column:avatar"`
+	Role        string    `gorm:"column:role"`
+	Description string    `gorm:"column:description"`
+	CreatedAt   time.Time `gorm:"column:created_at"`
+	UpdatedAt   time.Time `gorm:"column:updated_at"`
+}
+
+func (UserModel) TableName() string {
+	return "users"
+}
+
+func getUserFromDB(username string) (*UserModel, error) {
+	var user UserModel
+	if err := db.Where("username = ?", username).First(&user).Error; err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
+
+func convertDBUserToHaloFormat(user UserModel) map[string]interface{} {
+	role := user.Role
+	if role == "" {
+		role = "author"
+	}
+
+	displayName := user.Nickname
+	if displayName == "" {
+		displayName = user.Username
+	}
+
+	return map[string]interface{}{
+		"apiVersion": security.UserGroup + "/" + security.UserVersion,
+		"kind":       security.UserKind,
+		"metadata": map[string]interface{}{
+			"name":              user.Username,
+			"creationTimestamp": user.CreatedAt,
+			"labels": map[string]string{
+				"role":     role,
+				"username": user.Username,
+			},
+		},
+		"spec": map[string]interface{}{
+			"displayName": displayName,
+			"email":       user.Email,
+			"avatar":      user.Avatar,
+			"bio":         user.Description,
+		},
+	}
+}
 
 type UpdatePasswordRequest struct {
 	OldPassword string `json:"old_password" binding:"required"`
@@ -89,7 +146,7 @@ func GetCurrentUser(c *gin.Context) {
 		return
 	}
 
-	user, err := getUser(c.Request.Context(), username.(string))
+	user, err := getUserFromDB(username.(string))
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{
 			"user": gin.H{
@@ -108,9 +165,22 @@ func GetCurrentUser(c *gin.Context) {
 		return
 	}
 
+	role := user.Role
+	if role == "" {
+		role = "author"
+	}
+
 	c.JSON(http.StatusOK, gin.H{
-		"user":  convertUserToHaloFormat(*user),
-		"roles": []gin.H{},
+		"user":  convertDBUserToHaloFormat(*user),
+		"roles": []gin.H{
+			{
+				"apiVersion": "v1alpha1",
+				"kind":       "Role",
+				"metadata": gin.H{
+					"name": role,
+				},
+			},
+		},
 	})
 }
 
@@ -269,7 +339,7 @@ func GetUserPermissions(c *gin.Context) {
 		return
 	}
 
-	user, err := getUser(c.Request.Context(), username.(string))
+	user, err := getUserFromDB(username.(string))
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{
 			"roles":         []interface{}{},
@@ -279,7 +349,7 @@ func GetUserPermissions(c *gin.Context) {
 		return
 	}
 
-	role := user.Metadata.Labels["role"]
+	role := user.Role
 	if role == "" {
 		role = "author"
 	}

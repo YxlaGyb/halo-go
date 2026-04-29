@@ -19,23 +19,6 @@ func SetDB(database *gorm.DB) {
 	db = database
 }
 
-type UserModel struct {
-	ID          uint      `gorm:"primaryKey"`
-	Username    string    `gorm:"column:username"`
-	Email       string    `gorm:"column:email"`
-	Password    string    `gorm:"column:password"`
-	Nickname    string    `gorm:"column:nickname"`
-	Avatar      string    `gorm:"column:avatar"`
-	Role        string    `gorm:"column:role"`
-	Description string    `gorm:"column:description"`
-	CreatedAt   time.Time `gorm:"column:created_at"`
-	UpdatedAt   time.Time `gorm:"column:updated_at"`
-}
-
-func (UserModel) TableName() string {
-	return "users"
-}
-
 type RegisterRequest struct {
 	Username string `json:"username" binding:"required"`
 	Email    string `json:"email" binding:"required,email"`
