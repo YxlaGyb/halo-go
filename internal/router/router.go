@@ -94,4 +94,9 @@ var (
 		Group:   "console.api.storage.halo.run",
 		Version: "v1alpha1",
 	}
+
+	GroupVersionAuth = GroupVersion{
+		Group:   "auth.halo.run",
+		Version: "v1alpha1",
+	}
 )

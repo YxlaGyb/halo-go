@@ -50,7 +50,7 @@ func (s *SetupState) IsInitialized() bool {
 
 	if dbInstance != nil {
 		var count int64
-		if err := dbInstance.Table("users").Where("role = ?", "super-admin").Count(&count).Error; err == nil && count > 0 {
+		if err := dbInstance.Table("users").Where("role = ?", "super-role").Count(&count).Error; err == nil && count > 0 {
 			s.initialized = true
 			return true
 		}

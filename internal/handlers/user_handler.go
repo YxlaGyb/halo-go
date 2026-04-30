@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -95,13 +97,31 @@ type UpdateUserRequest struct {
 }
 
 func buildUserRoleObject(roleName string) map[string]interface{} {
+	role, err := getRoleFromExtension(roleName)
+	if err != nil || role == nil {
+		return map[string]interface{}{
+			"apiVersion": "v1alpha1",
+			"kind":       "Role",
+			"metadata": map[string]interface{}{
+				"name": roleName,
+			},
+		}
+	}
+	
 	return map[string]interface{}{
 		"apiVersion": "v1alpha1",
 		"kind":       "Role",
 		"metadata": map[string]interface{}{
-			"name": roleName,
+			"name":        role.Metadata.Name,
+			"labels":      role.Metadata.GetLabels(),
+			"annotations": role.Metadata.GetAnnotations(),
 		},
 	}
+}
+
+func getRoleFromExtension(name string) (*security.Role, error) {
+	ctx := context.Background()
+	return getRole(ctx, name)
 }
 
 func buildListedUser(user UserModel) map[string]interface{} {
@@ -216,17 +236,11 @@ func GetCurrentUser(c *gin.Context) {
 		role = "author"
 	}
 
+	roleObj := buildUserRoleObject(role)
+
 	c.JSON(http.StatusOK, gin.H{
-		"user": convertDBUserToHaloFormat(*user),
-		"roles": []gin.H{
-			{
-				"apiVersion": "v1alpha1",
-				"kind":       "Role",
-				"metadata": gin.H{
-					"name": role,
-				},
-			},
-		},
+		"user":  convertDBUserToHaloFormat(*user),
+		"roles": []interface{}{roleObj},
 	})
 }
 
@@ -395,31 +409,38 @@ func GetUserPermissions(c *gin.Context) {
 		return
 	}
 
-	role := user.Role
-	if role == "" {
-		role = "author"
+	roleName := user.Role
+	if roleName == "" {
+		roleName = "author"
 	}
 
+	if roleName == "super-role" {
+		roleObj := buildUserRoleObject(roleName)
+		c.JSON(http.StatusOK, gin.H{
+			"roles":         []interface{}{roleObj},
+			"permissions":   []interface{}{roleObj},
+			"uiPermissions": []string{"*"},
+		})
+		return
+	}
+
+	role, err := getRole(c.Request.Context(), roleName)
+	uiPermissions := []string{}
+	if err == nil && role != nil {
+		annotations := role.Metadata.GetAnnotations()
+		if uiPermsStr, ok := annotations["rbac.authorization.halo.run/ui-permissions"]; ok {
+			var perms []string
+			if err := json.Unmarshal([]byte(uiPermsStr), &perms); err == nil {
+				uiPermissions = perms
+			}
+		}
+	}
+
+	roleObj := buildUserRoleObject(roleName)
 	c.JSON(http.StatusOK, gin.H{
-		"roles": []gin.H{
-			{
-				"apiVersion": "v1alpha1",
-				"kind":       "Role",
-				"metadata": gin.H{
-					"name": role,
-				},
-			},
-		},
-		"permissions": []gin.H{
-			{
-				"apiVersion": "v1alpha1",
-				"kind":       "Role",
-				"metadata": gin.H{
-					"name": role,
-				},
-			},
-		},
-		"uiPermissions": []string{},
+		"roles":         []interface{}{roleObj},
+		"permissions":   []interface{}{roleObj},
+		"uiPermissions": uiPermissions,
 	})
 }
 

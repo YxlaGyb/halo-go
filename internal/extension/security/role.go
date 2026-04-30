@@ -54,8 +54,9 @@ func NewRole(name string) *Role {
 }
 
 const (
-	RoleLabelSystemReserved = "halo.run/system-reserved"
+	RoleLabelSystemReserved = "rbac.authorization.halo.run/system-reserved"
 	RoleLabelHidden         = "halo.run/hidden"
+	RoleLabelTemplate       = "halo.run/role-template"
 )
 
 func (r *Role) IsSystemReserved() bool {

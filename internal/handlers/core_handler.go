@@ -575,12 +575,10 @@ func DeleteCounter(c *gin.Context) {
 }
 
 func ListAuthProviders(c *gin.Context) {
-	opts := resource.ListOptions{
-		Page:     parseIntQuery(c, "page", 1),
-		PageSize: parseIntQuery(c, "size", 100),
-	}
-
-	providers, err := listAuthProviders(c.Request.Context(), opts)
+	providers, err := listAuthProviders(c.Request.Context(), resource.ListOptions{
+		Page:     1,
+		PageSize: 100,
+	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -588,13 +586,10 @@ func ListAuthProviders(c *gin.Context) {
 
 	items := make([]interface{}, len(providers))
 	for i, p := range providers {
-		items[i] = convertAuthProviderToHaloFormat(p)
+		items[i] = convertAuthProviderToListedFormat(p)
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"items": items,
-		"total": len(providers),
-	})
+	c.JSON(http.StatusOK, items)
 }
 
 func GetAuthProvider(c *gin.Context) {
@@ -951,6 +946,30 @@ func convertAuthProviderToHaloFormat(provider core.AuthProvider) map[string]inte
 			"labels":            provider.Metadata.Labels,
 		},
 		"spec": provider.Spec,
+	}
+}
+
+func convertAuthProviderToListedFormat(provider core.AuthProvider) map[string]interface{} {
+	authType := "FORM"
+	if _, ok := provider.Metadata.Labels["auth.halo.run/oauth2"]; ok {
+		authType = "OAUTH2"
+	}
+	return map[string]interface{}{
+		"name":              provider.Metadata.Name,
+		"displayName":       provider.Spec.DisplayName,
+		"description":       "",
+		"logo":              "",
+		"website":           "",
+		"authenticationUrl": "",
+		"helpPage":          "",
+		"bindingUrl":        "",
+		"unbindingUrl":      "",
+		"authType":          authType,
+		"isBound":           false,
+		"enabled":           provider.Spec.Enabled,
+		"priority":          0,
+		"supportsBinding":   false,
+		"privileged":        false,
 	}
 }
 

@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
+	"log"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -166,7 +168,7 @@ func createRole(ctx context.Context, name string, spec security.RoleSpec) (*secu
 }
 
 func getRole(ctx context.Context, name string) (*security.Role, error) {
-	role := &security.Role{}
+	role := security.NewRole("")
 	if err := getExtension(ctx, name, role); err != nil {
 		return nil, err
 	}
@@ -364,7 +366,7 @@ func createAuthProvider(ctx context.Context, name string, spec core.AuthProvider
 }
 
 func getAuthProvider(ctx context.Context, name string) (*core.AuthProvider, error) {
-	provider := &core.AuthProvider{}
+	provider := core.NewAuthProvider("")
 	if err := getExtension(ctx, name, provider); err != nil {
 		return nil, err
 	}
@@ -648,4 +650,105 @@ func deleteSettingRecord(ctx context.Context, name string) error {
 		Kind:    settings.ConfigMapKind,
 	}
 	return deleteExtension(ctx, name, gvk)
+}
+
+func EnsureDefaultRoles(client resource.ExtensionClient) {
+	ctx := context.Background()
+
+	defaultRoles := []struct {
+		name          string
+		displayName   string
+		rules         []security.PolicyRule
+		uiPermissions []string
+	}{
+		{
+			name:        "super-role",
+			displayName: "Super Administrator",
+			rules: []security.PolicyRule{
+				{
+					APIGroups: []string{"*"},
+					Resources: []string{"*"},
+					Verbs:     []string{"*"},
+				},
+			},
+			uiPermissions: []string{"*"},
+		},
+		{
+			name:        "admin",
+			displayName: "Administrator",
+			rules: []security.PolicyRule{
+				{
+					APIGroups: []string{"*"},
+					Resources: []string{"*"},
+					Verbs:     []string{"*"},
+				},
+			},
+			uiPermissions: []string{"*"},
+		},
+		{
+			name:        "author",
+			displayName: "Author",
+			rules: []security.PolicyRule{
+				{
+					APIGroups: []string{"content.halo.run"},
+					Resources: []string{"posts", "tags", "categories"},
+					Verbs:     []string{"create", "update", "delete", "get", "list"},
+				},
+			},
+			uiPermissions: []string{"system:posts:view", "system:posts:manage", "system:tags:view", "system:tags:manage", "system:categories:view", "system:categories:manage"},
+		},
+		{
+			name:        "guest",
+			displayName: "Guest",
+			rules: []security.PolicyRule{
+				{
+					APIGroups: []string{"content.halo.run"},
+					Resources: []string{"posts"},
+					Verbs:     []string{"get", "list"},
+				},
+			},
+			uiPermissions: []string{"system:posts:view"},
+		},
+	}
+
+	for _, r := range defaultRoles {
+		existingRole := &security.Role{}
+		err := client.Get(ctx, r.name, existingRole)
+		if err != nil {
+			role := security.NewRole(r.name)
+			role.Spec = security.RoleSpec{
+				DisplayName: r.displayName,
+				Rules:       r.rules,
+			}
+			if len(r.uiPermissions) > 0 {
+				uiPermsJSON, _ := json.Marshal(r.uiPermissions)
+				role.Metadata.GetAnnotations()["rbac.authorization.halo.run/ui-permissions"] = string(uiPermsJSON)
+				role.Metadata.GetAnnotations()["rbac.authorization.halo.run/display-name"] = r.displayName
+			}
+			if err := client.Create(ctx, role); err != nil {
+				log.Printf("[EnsureDefaultRoles] Failed to create role %s: %v", r.name, err)
+			} else {
+				log.Printf("[EnsureDefaultRoles] Created role %s", r.name)
+			}
+		} else {
+			annotations := existingRole.Metadata.GetAnnotations()
+			needsUpdate := false
+			if _, ok := annotations["rbac.authorization.halo.run/ui-permissions"]; !ok && len(r.uiPermissions) > 0 {
+				uiPermsJSON, _ := json.Marshal(r.uiPermissions)
+				annotations["rbac.authorization.halo.run/ui-permissions"] = string(uiPermsJSON)
+				needsUpdate = true
+			}
+			if _, ok := annotations["rbac.authorization.halo.run/display-name"]; !ok {
+				annotations["rbac.authorization.halo.run/display-name"] = r.displayName
+				needsUpdate = true
+			}
+			if needsUpdate {
+				if err := client.Update(ctx, existingRole); err != nil {
+					log.Printf("[EnsureDefaultRoles] Failed to update role %s: %v", r.name, err)
+				} else {
+					log.Printf("[EnsureDefaultRoles] Updated role %s with ui-permissions", r.name)
+				}
+			}
+		}
+	}
 }

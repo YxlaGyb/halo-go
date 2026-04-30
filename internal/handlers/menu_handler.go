@@ -21,14 +21,24 @@ func ListMenus(c *gin.Context) {
 		return
 	}
 
+	if len(menus) == 0 {
+		defaultMenu := core.NewMenu("main-menu")
+		defaultMenu.Spec = core.MenuSpec{
+			DisplayName: "主菜单",
+		}
+		if _, err := createMenu(c.Request.Context(), "main-menu", defaultMenu.Spec); err == nil {
+			menus, _ = listMenus(c.Request.Context(), opts)
+		}
+	}
+
 	items := make([]interface{}, len(menus))
 	for i, menu := range menus {
 		items[i] = convertMenuToHaloFormat(menu)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"items": items,
-		"total": len(menus),
+		"items":   items,
+		"hasNext": false,
 	})
 }
 
@@ -153,8 +163,8 @@ func ListMenuItems(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"items": menu.Spec.MenuItems,
-		"total": len(menu.Spec.MenuItems),
+		"items":   menu.Spec.MenuItems,
+		"hasNext": false,
 	})
 }
 

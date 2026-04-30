@@ -138,14 +138,17 @@ func DeleteRole(c *gin.Context) {
 }
 
 func convertRoleToHaloFormat(role security.Role) map[string]interface{} {
+	metadata := map[string]interface{}{
+		"name":              role.Metadata.Name,
+		"creationTimestamp": role.Metadata.CreationTimestamp,
+		"labels":            role.Metadata.GetLabels(),
+		"annotations":       role.Metadata.GetAnnotations(),
+	}
+	
 	return map[string]interface{}{
 		"apiVersion": security.RoleGroup + "/" + security.RoleVersion,
 		"kind":       security.RoleKind,
-		"metadata": map[string]interface{}{
-			"name":              role.Metadata.Name,
-			"creationTimestamp": role.Metadata.CreationTimestamp,
-			"labels":            role.Metadata.Labels,
-		},
+		"metadata":   metadata,
 		"spec": map[string]interface{}{
 			"displayName": role.Spec.DisplayName,
 			"namespaced":  role.Spec.Namespaced,

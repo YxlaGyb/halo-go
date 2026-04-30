@@ -2,12 +2,14 @@ package installer
 
 import (
 	"context"
+	"encoding/json"
 
 	"golang.org/x/crypto/bcrypt"
 
 	"openolah/internal/extension/resource"
 	"openolah/internal/extension/security"
 	"openolah/internal/extension/settings"
+	"openolah/internal/extension/core"
 )
 
 type SetupRequest struct {
@@ -33,8 +35,16 @@ func NewInstaller(client resource.ExtensionClient) *Installer {
 
 func (i *Installer) InitializeSystem(req *SetupRequest) error {
 	ctx := context.Background()
-	
+
 	if err := i.createDefaultRoles(ctx); err != nil {
+		return err
+	}
+
+	if err := i.createDefaultAuthProviders(ctx); err != nil {
+		return err
+	}
+
+	if err := i.createDefaultMenus(ctx); err != nil {
 		return err
 	}
 
@@ -63,7 +73,7 @@ func (i *Installer) createSuperAdmin(ctx context.Context, req *SetupRequest) err
 		Password:    string(hashedPassword),
 	}
 	user.Metadata.Labels["username"] = req.Username
-	user.Metadata.Labels["role"] = "super-admin"
+	user.Metadata.Labels["role"] = "super-role"
 
 	if err := i.client.Create(ctx, user); err != nil {
 		return err
@@ -90,13 +100,16 @@ func (i *Installer) createSuperAdmin(ctx context.Context, req *SetupRequest) err
 
 func (i *Installer) createDefaultRoles(ctx context.Context) error {
 	roles := []struct {
-		name        string
-		displayName string
-		rules       []security.PolicyRule
+		name          string
+		displayName   string
+		rules         []security.PolicyRule
+		uiPermissions []string
+		systemReserved bool
 	}{
 		{
-			name:        "admin",
-			displayName: "Administrator",
+			name:           "super-role",
+			displayName:    "超级管理员",
+			systemReserved: true,
 			rules: []security.PolicyRule{
 				{
 					APIGroups: []string{"*"},
@@ -104,10 +117,25 @@ func (i *Installer) createDefaultRoles(ctx context.Context) error {
 					Verbs:     []string{"*"},
 				},
 			},
+			uiPermissions: []string{"*"},
 		},
 		{
-			name:        "author",
-			displayName: "Author",
+			name:           "admin",
+			displayName:    "文章管理员",
+			systemReserved: true,
+			rules: []security.PolicyRule{
+				{
+					APIGroups: []string{"*"},
+					Resources: []string{"*"},
+					Verbs:     []string{"*"},
+				},
+			},
+			uiPermissions: []string{"*"},
+		},
+		{
+			name:           "author",
+			displayName:    "作者",
+			systemReserved: true,
 			rules: []security.PolicyRule{
 				{
 					APIGroups: []string{"content.halo.run"},
@@ -115,10 +143,12 @@ func (i *Installer) createDefaultRoles(ctx context.Context) error {
 					Verbs:     []string{"create", "update", "delete", "get", "list"},
 				},
 			},
+			uiPermissions: []string{"system:posts:view", "system:posts:manage", "system:tags:view", "system:tags:manage", "system:categories:view", "system:categories:manage"},
 		},
 		{
-			name:        "guest",
-			displayName: "Guest",
+			name:           "guest",
+			displayName:    "访客",
+			systemReserved: true,
 			rules: []security.PolicyRule{
 				{
 					APIGroups: []string{"content.halo.run"},
@@ -126,6 +156,7 @@ func (i *Installer) createDefaultRoles(ctx context.Context) error {
 					Verbs:     []string{"get", "list"},
 				},
 			},
+			uiPermissions: []string{"system:posts:view"},
 		},
 	}
 
@@ -137,11 +168,44 @@ func (i *Installer) createDefaultRoles(ctx context.Context) error {
 				DisplayName: r.displayName,
 				Rules:       r.rules,
 			}
+			if r.systemReserved {
+				role.Metadata.Labels[security.RoleLabelSystemReserved] = "true"
+			}
+			if len(r.uiPermissions) > 0 {
+				uiPermsJSON, _ := json.Marshal(r.uiPermissions)
+				role.Metadata.GetAnnotations()["rbac.authorization.halo.run/ui-permissions"] = string(uiPermsJSON)
+			}
+			role.Metadata.GetAnnotations()["rbac.authorization.halo.run/display-name"] = r.displayName
 			if err := i.client.Create(ctx, role); err != nil {
 				return err
 			}
+		} else {
+			annotations := existingRole.Metadata.GetAnnotations()
+			needsUpdate := false
+			if _, ok := annotations["rbac.authorization.halo.run/ui-permissions"]; !ok && len(r.uiPermissions) > 0 {
+				uiPermsJSON, _ := json.Marshal(r.uiPermissions)
+				annotations["rbac.authorization.halo.run/ui-permissions"] = string(uiPermsJSON)
+				needsUpdate = true
+			}
+			if _, ok := annotations["rbac.authorization.halo.run/display-name"]; !ok {
+				annotations["rbac.authorization.halo.run/display-name"] = r.displayName
+				needsUpdate = true
+			}
+			if r.systemReserved {
+				if existingRole.Metadata.Labels == nil {
+					existingRole.Metadata.Labels = make(map[string]string)
+				}
+				if existingRole.Metadata.Labels[security.RoleLabelSystemReserved] != "true" {
+					existingRole.Metadata.Labels[security.RoleLabelSystemReserved] = "true"
+					needsUpdate = true
+				}
+			}
+			if needsUpdate {
+				if err := i.client.Update(ctx, existingRole); err != nil {
+					return err
+				}
+			}
 		}
-		_ = existingRole
 	}
 
 	return nil
@@ -190,4 +254,35 @@ func (i *Installer) getConfigMap(ctx context.Context, name string) (*settings.Co
 		return nil, err
 	}
 	return cm, nil
+}
+
+func (i *Installer) createDefaultAuthProviders(ctx context.Context) error {
+	localProvider := core.NewAuthProvider("local")
+	localProvider.Spec = core.AuthProviderSpec{
+		DisplayName: "Local",
+		Enabled:     true,
+	}
+	localProvider.Metadata.Labels["auth.halo.run/auth-binding"] = "false"
+	localProvider.Metadata.Labels["auth.halo.run/privileged"] = "true"
+
+	existing := &core.AuthProvider{}
+	err := i.client.Get(ctx, "local", existing)
+	if err != nil {
+		return i.client.Create(ctx, localProvider)
+	}
+	return nil
+}
+
+func (i *Installer) createDefaultMenus(ctx context.Context) error {
+	mainMenu := core.NewMenu("main-menu")
+	mainMenu.Spec = core.MenuSpec{
+		DisplayName: "主菜单",
+	}
+
+	existing := &core.Menu{}
+	err := i.client.Get(ctx, "main-menu", existing)
+	if err != nil {
+		return i.client.Create(ctx, mainMenu)
+	}
+	return nil
 }

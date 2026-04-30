@@ -108,6 +108,7 @@ func initServices(db *gorm.DB, r *gin.Engine) *router.Dependencies {
 func registerAllRoutes(registry *router.Registry, db *gorm.DB) {
 	registry.Register(
 		api.NewAPIRouter(),
+		api.NewAuthProviderRouter(),
 		root.NewPreviewRouter(),
 		root.NewActuatorRouter(),
 		routerSetup.NewSetupRouter(db),

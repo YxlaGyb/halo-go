@@ -16,8 +16,10 @@ type Policy struct {
 }
 
 type PolicyMetadata struct {
-	Name              string `json:"name"`
-	CreationTimestamp string `json:"creationTimestamp,omitempty"`
+	Name              string            `json:"name"`
+	CreationTimestamp string            `json:"creationTimestamp,omitempty"`
+	Finalizers        []string          `json:"finalizers,omitempty"`
+	Labels            map[string]string `json:"labels,omitempty"`
 }
 
 type PolicySpec struct {
@@ -31,6 +33,8 @@ type PolicySpec struct {
 var (
 	policyConfigs     = make(map[string]map[string]interface{})
 	policyConfigsLock sync.RWMutex
+
+	SYSTEM_PROTECTION = "system-protection"
 )
 
 func ListPolicies(c *gin.Context) {
@@ -41,6 +45,7 @@ func ListPolicies(c *gin.Context) {
 			Metadata: PolicyMetadata{
 				Name:              "default",
 				CreationTimestamp: time.Now().Format(time.RFC3339),
+				Finalizers:        []string{SYSTEM_PROTECTION},
 			},
 			Spec: PolicySpec{
 				DisplayName:   "本地存储",
@@ -62,12 +67,19 @@ func ListPolicies(c *gin.Context) {
 func GetPolicy(c *gin.Context) {
 	name := c.Param("name")
 
+	isSystemReserved := name == "default"
+	var finalizers []string
+	if isSystemReserved {
+		finalizers = []string{SYSTEM_PROTECTION}
+	}
+
 	c.JSON(http.StatusOK, Policy{
 		APIVersion: "storage.halo.run/v1alpha1",
 		Kind:       "Policy",
 		Metadata: PolicyMetadata{
 			Name:              name,
 			CreationTimestamp: time.Now().Format(time.RFC3339),
+			Finalizers:        finalizers,
 		},
 		Spec: PolicySpec{
 			DisplayName:   "本地存储",
@@ -109,6 +121,15 @@ func UpdatePolicy(c *gin.Context) {
 }
 
 func DeletePolicy(c *gin.Context) {
+	name := c.Param("name")
+
+	if name == "default" {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": "Cannot delete system reserved policy",
+		})
+		return
+	}
+
 	c.Status(http.StatusNoContent)
 }
 
@@ -125,12 +146,19 @@ func PatchPolicy(c *gin.Context) {
 		return
 	}
 
+	isSystemReserved := name == "default"
+	var finalizers []string
+	if isSystemReserved {
+		finalizers = []string{SYSTEM_PROTECTION}
+	}
+
 	c.JSON(http.StatusOK, Policy{
 		APIVersion: "storage.halo.run/v1alpha1",
 		Kind:       "Policy",
 		Metadata: PolicyMetadata{
 			Name:              name,
 			CreationTimestamp: time.Now().Format(time.RFC3339),
+			Finalizers:        finalizers,
 		},
 		Spec: PolicySpec{
 			DisplayName:   "本地存储",

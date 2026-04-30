@@ -116,7 +116,7 @@ func SetupHandler(db *gorm.DB) gin.HandlerFunc {
 		user := security.NewUser(name)
 		user.Spec = spec
 		user.Metadata.Labels["username"] = req.Username
-		user.Metadata.Labels["role"] = "super-admin"
+		user.Metadata.Labels["role"] = "super-role"
 
 		if err := createExtension(c.Request.Context(), user); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create user"})
@@ -399,7 +399,7 @@ func handleCompleteStep(state *SetupState, ctx interface{}) (*SetupStepResponse,
 	user := security.NewUser(name)
 	user.Spec = spec
 	user.Metadata.Labels["username"] = state.Admin.Username
-	user.Metadata.Labels["role"] = "super-admin"
+	user.Metadata.Labels["role"] = "super-role"
 
 	schemeMgr := scheme.NewDefaultSchemeManager()
 	extStore := resource.NewPostgresExtensionStore(database, schemeMgr)
@@ -550,7 +550,7 @@ func ExtendedSetupHandler() gin.HandlerFunc {
 			Password:    string(hashedPassword),
 		}
 		user.Metadata.Labels["username"] = req.Username
-		user.Metadata.Labels["role"] = "super-admin"
+	user.Metadata.Labels["role"] = "super-role"
 
 		if err := createExtension(c.Request.Context(), user); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create user"})
