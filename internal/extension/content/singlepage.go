@@ -19,6 +19,7 @@ type SinglePage struct {
 	resource.BaseExtension `json:",inline"`
 	Spec   SinglePageSpec   `json:"spec"`
 	Status SinglePageStatus `json:"status,omitempty"`
+	tplContent string
 }
 
 func (p *SinglePage) DeepCopy() resource.Extension {
@@ -93,4 +94,24 @@ func (p *SinglePage) IsPublished() bool {
 		return val == "true"
 	}
 	return false
+}
+
+func (p *SinglePage) Title() string {
+	return p.Spec.Title
+}
+
+func (p *SinglePage) Slug() string {
+	return p.Spec.Slug
+}
+
+func (p *SinglePage) CreatedAt() time.Time {
+	return p.Metadata.CreationTimestamp
+}
+
+func (p *SinglePage) Content() string {
+	return p.tplContent
+}
+
+func (p *SinglePage) SetContent(content string) {
+	p.tplContent = content
 }

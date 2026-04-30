@@ -29,6 +29,7 @@ type Post struct {
 	resource.BaseExtension `json:",inline"`
 	Spec                   PostSpec   `json:"spec"`
 	Status                 PostStatus `json:"status,omitempty"`
+	tplContent             string
 }
 
 func (p *Post) DeepCopy() resource.Extension {
@@ -183,6 +184,51 @@ func (p *Post) GetStatusOrDefault() *PostStatus {
 		p.Status.Conditions = []Condition{}
 	}
 	return &p.Status
+}
+
+func (p *Post) Slug() string {
+	return p.Spec.Slug
+}
+
+func (p *Post) Title() string {
+	return p.Spec.Title
+}
+
+func (p *Post) Summary() string {
+	if p.Status.Excerpt != "" {
+		return p.Status.Excerpt
+	}
+	return p.Spec.Excerpt.Raw
+}
+
+func (p *Post) Author() string {
+	return p.Spec.Owner
+}
+
+func (p *Post) CreatedAt() time.Time {
+	return p.Metadata.CreationTimestamp
+}
+
+func (p *Post) Content() string {
+	return p.tplContent
+}
+
+func (p *Post) SetContent(content string) {
+	p.tplContent = content
+}
+
+func (p *Post) Categories() []string {
+	if p.Spec.Categories == nil {
+		return []string{}
+	}
+	return p.Spec.Categories
+}
+
+func (p *Post) Tags() []string {
+	if p.Spec.Tags == nil {
+		return []string{}
+	}
+	return p.Spec.Tags
 }
 
 func (p *Post) AddCondition(cond Condition) {

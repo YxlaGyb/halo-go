@@ -127,6 +127,9 @@ func (s *PostgresExtensionStore) List(ctx context.Context, gvk GroupVersionKind,
 
 	if opts.SortBy != "" {
 		order := opts.SortBy
+		if order == "creationTimestamp" {
+			order = "creation_timestamp"
+		}
 		if opts.SortDesc {
 			order += " DESC"
 		}

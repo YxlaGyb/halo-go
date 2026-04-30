@@ -61,3 +61,15 @@ func NewCategory(name string) *Category {
 func (c *Category) GetStatusOrDefault() *CategoryStatus {
 	return &c.Status
 }
+
+func (c *Category) Name() string {
+	return c.Spec.DisplayName
+}
+
+func (c *Category) Description() string {
+	return c.Spec.Description
+}
+
+func (c *Category) Slug() string {
+	return c.Spec.Slug
+}

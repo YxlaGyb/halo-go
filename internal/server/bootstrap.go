@@ -24,6 +24,7 @@ import (
 	"openolah/internal/setup"
 	"openolah/internal/stats"
 	"openolah/internal/theme"
+	themeRouter "openolah/internal/theme/router"
 )
 
 func Bootstrap(r *gin.Engine, db *gorm.DB) error {
@@ -39,6 +40,9 @@ func Bootstrap(r *gin.Engine, db *gorm.DB) error {
 	registry := router.NewRegistry(r, deps)
 
 	registerAllRoutes(registry, db)
+
+	tr := themeRouter.NewThemeRouter(r, deps.ThemeManager, deps.TemplateEngine, deps.ExtClient)
+	tr.RegisterRoutes()
 
 	return nil
 }

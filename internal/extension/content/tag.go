@@ -52,3 +52,11 @@ func NewTag(name string) *Tag {
 		},
 	}
 }
+
+func (t *Tag) Name() string {
+	return t.Spec.DisplayName
+}
+
+func (t *Tag) Slug() string {
+	return t.Spec.Slug
+}
