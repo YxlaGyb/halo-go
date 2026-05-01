@@ -1,6 +1,8 @@
 # test & build
 data/
 bin/
+server
+openolah
 
 # node
 build/
