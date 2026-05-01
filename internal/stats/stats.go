@@ -9,6 +9,7 @@ import (
 
 	"openolah/internal/comment"
 	"openolah/internal/extension/content"
+	"openolah/internal/extension/core"
 	"openolah/internal/extension/resource"
 	"openolah/internal/extension/security"
 )
@@ -132,28 +133,18 @@ type VisitStats struct {
 }
 
 func (s *StatsService) GetVisitStats(ctx context.Context) (*VisitStats, error) {
-	gvk := resource.GroupVersionKind{
+	postGvk := resource.GroupVersionKind{
 		Group:   content.PostGroup,
 		Version: content.PostVersion,
 		Kind:    content.PostKind,
 	}
 
-	exts, err := s.extClient.List(ctx, gvk, resource.ListOptions{})
+	postExts, err := s.extClient.List(ctx, postGvk, resource.ListOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("failed to list posts: %w", err)
 	}
 
 	var totalVisits int64
-	for _, ext := range exts {
-		post, ok := ext.(*content.Post)
-		if !ok {
-			continue
-		}
-		if post.IsDeleted() {
-			continue
-		}
-	}
-
 	now := time.Now()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	weekAgo := today.AddDate(0, 0, -7)
@@ -161,7 +152,7 @@ func (s *StatsService) GetVisitStats(ctx context.Context) (*VisitStats, error) {
 
 	var todayVisits, weekVisits, monthVisits int64
 
-	for _, ext := range exts {
+	for _, ext := range postExts {
 		post, ok := ext.(*content.Post)
 		if !ok {
 			continue
@@ -170,6 +161,13 @@ func (s *StatsService) GetVisitStats(ctx context.Context) (*VisitStats, error) {
 			continue
 		}
 
+		// Get counter for this post
+		counter := core.NewCounter(post.Metadata.Name)
+		if err := s.extClient.Get(ctx, post.Metadata.Name, counter); err == nil {
+			totalVisits += counter.Spec.Visit
+		}
+
+		// Calculate time-based stats based on post creation
 		createdAt := post.Metadata.GetCreationTimestamp()
 		if createdAt.After(today) || createdAt.Equal(today) {
 			todayVisits++
@@ -238,6 +236,11 @@ func (s *StatsService) GetStats(ctx context.Context) (*SimpleDashboardStats, err
 			if post.IsDeleted() {
 				continue
 			}
+			counter := core.NewCounter(post.Metadata.Name)
+			if err := s.extClient.Get(ctx, post.Metadata.Name, counter); err == nil {
+				visits += counter.Spec.Visit
+				upvotes += counter.Spec.Upvote
+			}
 		}
 	}
 
@@ -268,8 +271,6 @@ func (s *StatsService) GetStats(ctx context.Context) (*SimpleDashboardStats, err
 			posts++
 		}
 	}
-
-	upvotes = 0
 
 	return &SimpleDashboardStats{
 		Visits:           visits,

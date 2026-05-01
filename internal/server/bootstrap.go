@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"time"
@@ -10,6 +11,7 @@ import (
 
 	"openolah/internal/extension/resource"
 	"openolah/internal/extension/scheme"
+	"openolah/internal/extension/settings"
 	"openolah/internal/handlers"
 	"openolah/internal/router"
 	"openolah/internal/router/api"
@@ -41,7 +43,7 @@ func Bootstrap(r *gin.Engine, db *gorm.DB) error {
 
 	registerAllRoutes(registry, db)
 
-	tr := themeRouter.NewThemeRouter(r, deps.ThemeManager, deps.TemplateEngine, deps.ExtClient)
+	tr := themeRouter.NewThemeRouter(r, deps.ThemeManager, deps.TemplateEngine, deps.ExtClient, db)
 	tr.RegisterRoutes()
 
 	return nil
@@ -81,11 +83,30 @@ func initServices(db *gorm.DB, r *gin.Engine) *router.Dependencies {
 	resourceCache := theme.InitResourceCache(DefaultThemeDir, 64<<20, 10*time.Minute)
 
 	if themeManager != nil && themeManager.GetActiveTheme() == nil {
-		themes := themeManager.List()
-		if len(themes) > 0 {
-			_ = themeManager.SetActiveTheme(themes[0].Metadata.Name)
-			if resourceCache != nil {
-				_ = resourceCache.PreloadTheme(themes[0].Metadata.Name)
+		// Try to load active theme from ConfigMap
+		activeThemeName := ""
+		cm := &settings.ConfigMap{}
+		ctx := context.Background()
+		if err := extClient.Get(ctx, "system-active-theme", cm); err == nil && cm.Data != nil {
+			if name, ok := cm.Data["value"]; ok && name != "" {
+				activeThemeName = name
+			}
+		}
+
+		// If no saved theme or saved theme not found, use the first available theme
+		if activeThemeName == "" {
+			themes := themeManager.List()
+			if len(themes) > 0 {
+				activeThemeName = themes[0].Metadata.Name
+			}
+		}
+
+		// Activate the theme
+		if activeThemeName != "" {
+			if err := themeManager.SetActiveTheme(activeThemeName); err == nil {
+				if resourceCache != nil {
+					_ = resourceCache.PreloadTheme(activeThemeName)
+				}
 			}
 		}
 	}
@@ -113,6 +134,7 @@ func registerAllRoutes(registry *router.Registry, db *gorm.DB) {
 	registry.Register(
 		api.NewAPIRouter(),
 		api.NewAuthProviderRouter(),
+		api.NewSearchRouter(),
 		root.NewPreviewRouter(),
 		root.NewActuatorRouter(),
 		routerSetup.NewSetupRouter(db),

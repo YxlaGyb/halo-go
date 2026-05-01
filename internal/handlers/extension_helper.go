@@ -257,8 +257,8 @@ func createConfigMap(ctx context.Context, name string, data map[string]string) (
 }
 
 func getConfigMap(ctx context.Context, name string) (*settings.ConfigMap, error) {
-	cm := &settings.ConfigMap{}
-	if err := getExtension(ctx, name, cm); err != nil {
+	cm := settings.NewConfigMap(name)
+	if err := getExtension(ctx, cm.GetMetadata().GetName(), cm); err != nil {
 		return nil, err
 	}
 	return cm, nil

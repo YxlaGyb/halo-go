@@ -45,4 +45,10 @@ func (r *StorageRouter) Register(engine *gin.Engine, deps *router.Dependencies) 
 		consoleStorage.POST("/attachments/-/upload", handlers.UploadAttachment)
 		consoleStorage.POST("/attachments/-/upload-from-url", handlers.ExternalTransferAttachment)
 	}
+
+	// Public API storage endpoints (no auth required)
+	apiStorage := engine.Group(router.GroupVersionAPIStorage.Path())
+	{
+		apiStorage.GET("/thumbnails/-/via-uri", handlers.GetThumbnailViaURI)
+	}
 }

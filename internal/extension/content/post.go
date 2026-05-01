@@ -72,6 +72,13 @@ type PostStatus struct {
 	HideFromList    bool        `json:"hideFromList,omitempty"`
 	LastModifyTime  *time.Time  `json:"lastModifyTime,omitempty"`
 	ObservedVersion int64       `json:"observedVersion,omitempty"`
+	Stats           *PostStats  `json:"stats,omitempty"`
+}
+
+type PostStats struct {
+	Visit   int `json:"visit,omitempty"`
+	Upvote  int `json:"upvote,omitempty"`
+	Comment int `json:"comment,omitempty"`
 }
 
 type PostExcerpt struct {

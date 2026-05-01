@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -66,25 +67,38 @@ func ListPosts(c *gin.Context) {
 		Labels:   parseLabelSelector(c.Query("labelSelector")),
 	}
 
+	fieldSelectorRaw := c.QueryArray("fieldSelector")
+	fieldSelectors := parsePostFieldSelector(fieldSelectorRaw)
+
 	posts, totalCount, err := listPosts(c.Request.Context(), opts)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	items := make([]interface{}, len(posts))
-	for i, post := range posts {
-		item, err := convertToListedPost(c.Request.Context(), post)
-		if err != nil {
-			items[i] = convertPostToHaloFormat(post)
+	items := make([]interface{}, 0, len(posts))
+	for _, post := range posts {
+		// filter by fieldSelector
+		if !matchPostFieldSelectors(post, fieldSelectors) {
 			continue
 		}
-		items[i] = item
+		item, err := convertToListedPost(c.Request.Context(), post)
+		if err != nil {
+			items = append(items, convertPostToHaloFormat(post))
+			continue
+		}
+		items = append(items, item)
+	}
+
+	// Use in-memory filtered count when fieldSelectors are present
+	filteredTotal := int64(len(items))
+	if len(fieldSelectors) > 0 {
+		totalCount = filteredTotal
 	}
 
 	page := opts.Page
 	size := opts.PageSize
-	hasNext := int64(page*size) < totalCount
+	hasNext := page*size < int(totalCount)
 	hasPrevious := page > 1
 
 	c.JSON(http.StatusOK, gin.H{
@@ -211,6 +225,17 @@ func UpdatePost(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
+	}
+
+	// Check slug uniqueness if slug is being changed
+	if req.Post.Spec.Slug != "" && req.Post.Spec.Slug != post.Spec.Slug {
+		if exists, err := checkPostSlugExists(c.Request.Context(), req.Post.Spec.Slug, name); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		} else if exists {
+			c.JSON(http.StatusConflict, gin.H{"error": "别名已存在"})
+			return
+		}
 	}
 
 	post.Spec.Title = req.Post.Spec.Title
@@ -797,4 +822,85 @@ func ListPostSnapshots(c *gin.Context) {
 	_ = post
 
 	c.JSON(http.StatusOK, items)
+}
+
+// fieldSelectorItem represents a parsed field selector like "spec.slug=about" or "metadata.name!=foo"
+type postFieldSelectorItem struct {
+	Field    string
+	Value    string
+	NotEqual bool
+}
+
+func parsePostFieldSelector(raw []string) []postFieldSelectorItem {
+	var result []postFieldSelectorItem
+	for _, r := range raw {
+		if r == "" {
+			continue
+		}
+		notEqual := false
+		val := r
+		if strings.Contains(r, "!=") {
+			notEqual = true
+			parts := strings.SplitN(r, "!=", 2)
+			result = append(result, postFieldSelectorItem{
+				Field:    parts[0],
+				Value:    parts[1],
+				NotEqual: notEqual,
+			})
+			continue
+		}
+		parts := strings.SplitN(val, "=", 2)
+		if len(parts) == 2 {
+			result = append(result, postFieldSelectorItem{
+				Field: parts[0],
+				Value: parts[1],
+			})
+		}
+	}
+	return result
+}
+
+func matchPostFieldSelectors(post content.Post, selectors []postFieldSelectorItem) bool {
+	for _, sel := range selectors {
+		var actualValue string
+		switch sel.Field {
+		case "spec.slug":
+			actualValue = post.Spec.Slug
+		case "metadata.name":
+			actualValue = post.Metadata.Name
+		default:
+			// unknown field, skip filter
+			continue
+		}
+		if sel.NotEqual {
+			if actualValue == sel.Value {
+				return false
+			}
+		} else {
+			if actualValue != sel.Value {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// checkPostSlugExists checks if a slug is already used by another post
+func checkPostSlugExists(ctx context.Context, slug string, excludeName string) (bool, error) {
+	opts := resource.ListOptions{
+		Page:     1,
+		PageSize: 1000,
+	}
+
+	posts, _, err := listPosts(ctx, opts)
+	if err != nil {
+		return false, err
+	}
+
+	for _, post := range posts {
+		if post.Metadata.Name != excludeName && post.Spec.Slug == slug {
+			return true, nil
+		}
+	}
+	return false, nil
 }

@@ -444,3 +444,69 @@ func ExternalTransferAttachment(c *gin.Context) {
 
 	c.JSON(http.StatusOK, toAttachment(mediaFile))
 }
+
+// GetThumbnailViaURI handles thumbnail generation for external image URLs
+// This endpoint is used by the theme to display resized external images
+func GetThumbnailViaURI(c *gin.Context) {
+	uri := c.Query("uri")
+	if uri == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "uri parameter is required"})
+		return
+	}
+
+	// Parse the external URL
+	parsedURL, err := url.Parse(uri)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid URI"})
+		return
+	}
+
+	// Get width parameter (optional)
+	width := parseIntQuery(c, "width", 0)
+
+	// Download the image from external URL
+	client := &http.Client{
+		Timeout: 30 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return nil
+		},
+	}
+
+	resp, err := client.Get(uri)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch image: " + err.Error()})
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch image: " + resp.Status})
+		return
+	}
+
+	// Get content type
+	contentType := resp.Header.Get("Content-Type")
+	if contentType == "" {
+		ext := filepath.Ext(parsedURL.Path)
+		contentType = mime.TypeByExtension(ext)
+		if contentType == "" {
+			contentType = "image/jpeg"
+		}
+	}
+
+	// If no resize needed, proxy the original image
+	if width <= 0 {
+		c.DataFromReader(http.StatusOK, resp.ContentLength, contentType, resp.Body, nil)
+		return
+	}
+
+	// For now, just proxy the image (resizing can be added later)
+	// Read the image data
+	imageData, err := io.ReadAll(resp.Body)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read image data"})
+		return
+	}
+
+	c.Data(http.StatusOK, contentType, imageData)
+}

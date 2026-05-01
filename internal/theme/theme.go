@@ -32,6 +32,7 @@ type Theme struct {
 	Metadata    Metadata
 	InstallPath string
 	Active      bool
+	Settings    map[string]string
 	mu          sync.RWMutex
 }
 
@@ -65,6 +66,25 @@ func (t *Theme) GetStaticPath() string {
 
 func (t *Theme) GetConfigPath() string {
 	return filepath.Join(t.InstallPath, "config")
+}
+
+// LoadSettingsYaml loads the settings.yaml file for the theme
+func (t *Theme) LoadSettingsYaml() (map[string]interface{}, error) {
+	settingsPath := filepath.Join(t.InstallPath, "settings.yaml")
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil // settings.yaml is optional
+		}
+		return nil, fmt.Errorf("failed to read settings.yaml: %w", err)
+	}
+
+	var settings map[string]interface{}
+	if err := yaml.Unmarshal(data, &settings); err != nil {
+		return nil, fmt.Errorf("failed to parse settings.yaml: %w", err)
+	}
+
+	return settings, nil
 }
 
 type ThemeManager struct {
@@ -176,10 +196,17 @@ func (tl *ThemeLoader) LoadFromFile(themePath string) (*Theme, error) {
 		return nil, fmt.Errorf("invalid theme metadata: %w", err)
 	}
 
+	// Initialize settings with defaults from metadata
+	settings := make(map[string]string)
+	for _, setting := range metadata.Settings {
+		settings[setting.Key] = setting.Default
+	}
+
 	theme := &Theme{
 		Metadata:    metadata,
 		InstallPath: themePath,
 		Active:      false,
+		Settings:    settings,
 	}
 
 	return theme, nil
@@ -285,6 +312,20 @@ func InitThemeManager(themeDir string) *ThemeManager {
 		globalThemeManager = NewThemeManager(themeDir)
 		loader := NewThemeLoader(themeDir, globalThemeManager)
 		loader.LoadAll()
+		// Try to activate fuwari theme first, fallback to default or first available
+		if globalThemeManager.ActiveTheme == nil {
+			if fuwari, ok := globalThemeManager.Get("fuwari"); ok {
+				globalThemeManager.SetActiveTheme(fuwari.Metadata.Name)
+			} else if def, ok := globalThemeManager.Get("default"); ok {
+				globalThemeManager.SetActiveTheme(def.Metadata.Name)
+			} else if len(globalThemeManager.Themes) > 0 {
+				// Get first theme
+				for _, t := range globalThemeManager.Themes {
+					globalThemeManager.SetActiveTheme(t.Metadata.Name)
+					break
+				}
+			}
+		}
 	}
 	return globalThemeManager
 }

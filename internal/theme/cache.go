@@ -51,10 +51,10 @@ func NewResourceCache(themeDir string, maxSize int64, maxAge time.Duration) *Res
 
 func (rc *ResourceCache) Get(key string) (*CachedResource, bool) {
 	rc.mu.RLock()
-	defer rc.mu.RUnlock()
 	resource, ok := rc.cache[key]
+	rc.mu.RUnlock()
+
 	if ok && time.Since(resource.LastModified) > rc.maxAge {
-		rc.mu.RUnlock()
 		rc.mu.Lock()
 		delete(rc.cache, key)
 		rc.mu.Unlock()
@@ -107,7 +107,13 @@ func (rc *ResourceCache) evictOldest() {
 }
 
 func (rc *ResourceCache) GetThemeStaticPath(themeName string) string {
-	return filepath.Join(rc.themeDir, themeName, "static")
+	// Try templates/assets first (for fuwari theme)
+	templatesAssetsPath := filepath.Join(rc.themeDir, themeName, "templates", "assets")
+	if _, err := os.Stat(templatesAssetsPath); err == nil {
+		return templatesAssetsPath
+	}
+	// Fallback to assets directory
+	return filepath.Join(rc.themeDir, themeName, "assets")
 }
 
 func (rc *ResourceCache) GetResource(themeName string, resourcePath string) (*CachedResource, error) {
@@ -234,6 +240,41 @@ func (rh *ResourceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path = strings.TrimPrefix(path, "/static/")
 
 	if err := rh.resourceCache.ServeResource(w, r, theme.GetName(), path); err != nil {
+		http.NotFound(w, r)
+	}
+}
+
+// ThemeResourceHandler serves theme-specific resources by theme name from URL
+type ThemeResourceHandler struct {
+	resourceCache *ResourceCache
+	themeManager  *ThemeManager
+}
+
+func NewThemeResourceHandler(themeManager *ThemeManager, resourceCache *ResourceCache) *ThemeResourceHandler {
+	return &ThemeResourceHandler{
+		resourceCache: resourceCache,
+		themeManager:  themeManager,
+	}
+}
+
+func (trh *ThemeResourceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
+
+	// Extract theme name and resource path
+	// URL format: /themes/{name}/assets/{path}
+	parts := strings.SplitN(strings.TrimPrefix(path, "/themes/"), "/", 2)
+	if len(parts) < 2 {
+		http.NotFound(w, r)
+		return
+	}
+
+	themeName := parts[0]
+	resourcePath := parts[1]
+
+	// Remove "assets/" prefix if present
+	resourcePath = strings.TrimPrefix(resourcePath, "assets/")
+
+	if err := trh.resourceCache.ServeResource(w, r, themeName, resourcePath); err != nil {
 		http.NotFound(w, r)
 	}
 }
