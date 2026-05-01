@@ -138,61 +138,9 @@ func (l *DataLoader) loadResources(resources []Resource) error {
 	return nil
 }
 
-func (l *DataLoader) replaceVariables(content string) string {
-	result := content
-	result = strings.ReplaceAll(result, "${username}", l.username)
-	result = strings.ReplaceAll(result, "${timestamp}", l.timestamp)
-	return result
-}
-
-func (l *DataLoader) getString(spec map[string]interface{}, key string) string {
-	if val, ok := spec[key]; ok {
-		if str, ok := val.(string); ok {
-			return str
-		}
-	}
-	return ""
-}
-
-func (l *DataLoader) getInt(spec map[string]interface{}, key string) int {
-	if val, ok := spec[key]; ok {
-		switch v := val.(type) {
-		case int:
-			return v
-		case float64:
-			return int(v)
-		}
-	}
-	return 0
-}
-
-func (l *DataLoader) getBool(spec map[string]interface{}, key string) bool {
-	if val, ok := spec[key]; ok {
-		if b, ok := val.(bool); ok {
-			return b
-		}
-	}
-	return false
-}
-
-func (l *DataLoader) getStringSlice(spec map[string]interface{}, key string) []string {
-	if val, ok := spec[key]; ok {
-		if slice, ok := val.([]interface{}); ok {
-			result := []string{}
-			for _, item := range slice {
-				if str, ok := item.(string); ok {
-					result = append(result, str)
-				}
-			}
-			return result
-		}
-	}
-	return []string{}
-}
-
 func (l *DataLoader) loadCategories(ctx context.Context, resources []Resource) error {
 	for _, res := range resources {
-		slug := l.getString(res.Spec, "slug")
+		slug := getString(res.Spec, "slug")
 		if slug == "" {
 			continue
 		}
@@ -203,11 +151,11 @@ func (l *DataLoader) loadCategories(ctx context.Context, resources []Resource) e
 		if err != nil {
 			category := content.NewCategory(name)
 			category.Spec = content.CategorySpec{
-				DisplayName:  l.getString(res.Spec, "displayName"),
+				DisplayName:  getString(res.Spec, "displayName"),
 				Slug:         slug,
-				Description:  l.getString(res.Spec, "description"),
-				Cover:        l.getString(res.Spec, "cover"),
-				Priority:     l.getInt(res.Spec, "priority"),
+				Description:  getString(res.Spec, "description"),
+				Cover:        getString(res.Spec, "cover"),
+				Priority:     getInt(res.Spec, "priority"),
 			}
 
 			if err := l.client.Create(ctx, category); err != nil {
@@ -224,7 +172,7 @@ func (l *DataLoader) loadCategories(ctx context.Context, resources []Resource) e
 
 func (l *DataLoader) loadTags(ctx context.Context, resources []Resource) error {
 	for _, res := range resources {
-		slug := l.getString(res.Spec, "slug")
+		slug := getString(res.Spec, "slug")
 		if slug == "" {
 			continue
 		}
@@ -235,9 +183,9 @@ func (l *DataLoader) loadTags(ctx context.Context, resources []Resource) error {
 		if err != nil {
 			tag := content.NewTag(name)
 			tag.Spec = content.TagSpec{
-				DisplayName: l.getString(res.Spec, "displayName"),
+				DisplayName: getString(res.Spec, "displayName"),
 				Slug:        slug,
-				Cover:       l.getString(res.Spec, "cover"),
+				Cover:       getString(res.Spec, "cover"),
 			}
 
 			if err := l.client.Create(ctx, tag); err != nil {
@@ -259,9 +207,9 @@ func (l *DataLoader) loadSnapshots(ctx context.Context, resources []Resource) er
 		name := res.Metadata.Name
 		snap := content.NewSnapshot(name)
 		snap.Spec = content.SnapshotSpec{
-			RawContent:  l.replaceVariables(l.getString(res.Spec, "rawPatch")),
-			Content:     l.replaceVariables(l.getString(res.Spec, "contentPatch")),
-			RawType:     l.getString(res.Spec, "rawType"),
+			RawContent:  replaceVariables(getString(res.Spec, "rawPatch"), l.username, l.timestamp),
+			Content:     replaceVariables(getString(res.Spec, "contentPatch"), l.username, l.timestamp),
+			RawType:     getString(res.Spec, "rawType"),
 			Owner:       userName,
 		}
 
@@ -278,7 +226,7 @@ func (l *DataLoader) loadPosts(ctx context.Context, resources []Resource) error 
 	userName := l.username
 
 	for _, res := range resources {
-		slug := l.getString(res.Spec, "slug")
+		slug := getString(res.Spec, "slug")
 		if slug == "" {
 			continue
 		}
@@ -289,23 +237,23 @@ func (l *DataLoader) loadPosts(ctx context.Context, resources []Resource) error 
 		if err != nil {
 			post := content.NewPost(name)
 			post.Spec = content.PostSpec{
-				Title:           l.getString(res.Spec, "title"),
+				Title:           getString(res.Spec, "title"),
 				Slug:            slug,
-				ReleaseSnapshot: l.snapshotMap[l.getString(res.Spec, "releaseSnapshot")],
-				HeadSnapshot:    l.snapshotMap[l.getString(res.Spec, "headSnapshot")],
-				BaseSnapshot:    l.snapshotMap[l.getString(res.Spec, "baseSnapshot")],
+				ReleaseSnapshot: l.snapshotMap[getString(res.Spec, "releaseSnapshot")],
+				HeadSnapshot:    l.snapshotMap[getString(res.Spec, "headSnapshot")],
+				BaseSnapshot:    l.snapshotMap[getString(res.Spec, "baseSnapshot")],
 				Owner:           userName,
-				Cover:           l.getString(res.Spec, "cover"),
-				Deleted:         l.getBool(res.Spec, "deleted"),
+				Cover:           getString(res.Spec, "cover"),
+				Deleted:         getBool(res.Spec, "deleted"),
 				Publish:         true,
-				Pinned:          l.getBool(res.Spec, "pinned"),
+				Pinned:          getBool(res.Spec, "pinned"),
 				Excerpt: content.PostExcerpt{
 					AutoGenerate: true,
-					Raw:          l.getString(res.Spec, "excerpt.raw"),
+					Raw:          getString(res.Spec, "excerpt.raw"),
 				},
 			}
 
-			categoryNames := l.getStringSlice(res.Spec, "categories")
+			categoryNames := getStringSlice(res.Spec, "categories")
 			post.Spec.Categories = make([]string, 0)
 			for _, catName := range categoryNames {
 				if name, ok := l.categoryMap[catName]; ok {
@@ -313,7 +261,7 @@ func (l *DataLoader) loadPosts(ctx context.Context, resources []Resource) error 
 				}
 			}
 
-			tagNames := l.getStringSlice(res.Spec, "tags")
+			tagNames := getStringSlice(res.Spec, "tags")
 			post.Spec.Tags = make([]string, 0)
 			for _, tagName := range tagNames {
 				if name, ok := l.tagMap[tagName]; ok {
@@ -335,7 +283,7 @@ func (l *DataLoader) loadPages(ctx context.Context, resources []Resource) error 
 	userName := l.username
 
 	for _, res := range resources {
-		slug := l.getString(res.Spec, "slug")
+		slug := getString(res.Spec, "slug")
 		if slug == "" {
 			continue
 		}
@@ -346,13 +294,13 @@ func (l *DataLoader) loadPages(ctx context.Context, resources []Resource) error 
 		if err != nil {
 			page := content.NewSinglePage(name)
 			page.Spec = content.SinglePageSpec{
-				Title:           l.getString(res.Spec, "title"),
+				Title:           getString(res.Spec, "title"),
 				Slug:            slug,
-				ReleaseSnapshot: l.snapshotMap[l.getString(res.Spec, "releaseSnapshot")],
-				HeadSnapshot:    l.snapshotMap[l.getString(res.Spec, "headSnapshot")],
-				BaseSnapshot:    l.snapshotMap[l.getString(res.Spec, "baseSnapshot")],
+				ReleaseSnapshot: l.snapshotMap[getString(res.Spec, "releaseSnapshot")],
+				HeadSnapshot:    l.snapshotMap[getString(res.Spec, "headSnapshot")],
+				BaseSnapshot:    l.snapshotMap[getString(res.Spec, "baseSnapshot")],
 				Owner:           userName,
-				Cover:           l.getString(res.Spec, "cover"),
+				Cover:           getString(res.Spec, "cover"),
 				Publish:         true,
 				Excerpt: content.PostExcerpt{
 					AutoGenerate: true,
@@ -374,16 +322,16 @@ func (l *DataLoader) loadMenus(ctx context.Context, menuResources []Resource, me
 		name := res.Metadata.Name
 		menuItem := core.MenuItem{
 			Name:        name,
-			DisplayName: l.getString(res.Spec, "displayName"),
-			Href:        l.getString(res.Spec, "href"),
-			Priority:    l.getInt(res.Spec, "priority"),
+			DisplayName: getString(res.Spec, "displayName"),
+			Href:        getString(res.Spec, "href"),
+			Priority:    getInt(res.Spec, "priority"),
 		}
 		menuItemMap[name] = menuItem
 		l.menuItemMap[name] = name
 	}
 
 	for _, res := range menuResources {
-		slug := l.getString(res.Spec, "slug")
+		slug := getString(res.Spec, "slug")
 		if slug == "" {
 			continue
 		}
@@ -394,7 +342,7 @@ func (l *DataLoader) loadMenus(ctx context.Context, menuResources []Resource, me
 		if err != nil {
 			menu := core.NewMenu(name)
 			
-			menuItemNames := l.getStringSlice(res.Spec, "menuItems")
+			menuItemNames := getStringSlice(res.Spec, "menuItems")
 			menuItems := make([]core.MenuItem, 0)
 			for i, itemName := range menuItemNames {
 				if item, ok := menuItemMap[itemName]; ok {
@@ -404,7 +352,7 @@ func (l *DataLoader) loadMenus(ctx context.Context, menuResources []Resource, me
 			}
 
 			menu.Spec = core.MenuSpec{
-				DisplayName: l.getString(res.Spec, "displayName"),
+				DisplayName: getString(res.Spec, "displayName"),
 				MenuItems:   menuItems,
 			}
 

@@ -99,115 +99,67 @@ func (i *Installer) createSuperAdmin(ctx context.Context, req *SetupRequest) err
 }
 
 func (i *Installer) createDefaultRoles(ctx context.Context) error {
-	roles := []struct {
-		name          string
-		displayName   string
-		rules         []security.PolicyRule
-		uiPermissions []string
-		systemReserved bool
-	}{
-		{
-			name:           "super-role",
-			displayName:    "超级管理员",
-			systemReserved: true,
-			rules: []security.PolicyRule{
-				{
-					APIGroups: []string{"*"},
-					Resources: []string{"*"},
-					Verbs:     []string{"*"},
-				},
-			},
-			uiPermissions: []string{"*"},
-		},
-		{
-			name:           "admin",
-			displayName:    "文章管理员",
-			systemReserved: true,
-			rules: []security.PolicyRule{
-				{
-					APIGroups: []string{"*"},
-					Resources: []string{"*"},
-					Verbs:     []string{"*"},
-				},
-			},
-			uiPermissions: []string{"*"},
-		},
-		{
-			name:           "author",
-			displayName:    "作者",
-			systemReserved: true,
-			rules: []security.PolicyRule{
-				{
-					APIGroups: []string{"content.halo.run"},
-					Resources: []string{"posts", "tags", "categories"},
-					Verbs:     []string{"create", "update", "delete", "get", "list"},
-				},
-			},
-			uiPermissions: []string{"system:posts:view", "system:posts:manage", "system:tags:view", "system:tags:manage", "system:categories:view", "system:categories:manage"},
-		},
-		{
-			name:           "guest",
-			displayName:    "访客",
-			systemReserved: true,
-			rules: []security.PolicyRule{
-				{
-					APIGroups: []string{"content.halo.run"},
-					Resources: []string{"posts"},
-					Verbs:     []string{"get", "list"},
-				},
-			},
-			uiPermissions: []string{"system:posts:view"},
-		},
+	roles, err := loadRoleDefinitions()
+	if err != nil {
+		return err
 	}
 
 	for _, r := range roles {
-		existingRole, err := i.getRole(ctx, r.name)
-		if err != nil {
-			role := security.NewRole(r.name)
-			role.Spec = security.RoleSpec{
-				DisplayName: r.displayName,
-				Rules:       r.rules,
-			}
-			if r.systemReserved {
-				role.Metadata.Labels[security.RoleLabelSystemReserved] = "true"
-			}
-			if len(r.uiPermissions) > 0 {
-				uiPermsJSON, _ := json.Marshal(r.uiPermissions)
-				role.Metadata.GetAnnotations()["rbac.authorization.halo.run/ui-permissions"] = string(uiPermsJSON)
-			}
-			role.Metadata.GetAnnotations()["rbac.authorization.halo.run/display-name"] = r.displayName
-			if err := i.client.Create(ctx, role); err != nil {
-				return err
-			}
-		} else {
-			annotations := existingRole.Metadata.GetAnnotations()
-			needsUpdate := false
-			if _, ok := annotations["rbac.authorization.halo.run/ui-permissions"]; !ok && len(r.uiPermissions) > 0 {
-				uiPermsJSON, _ := json.Marshal(r.uiPermissions)
-				annotations["rbac.authorization.halo.run/ui-permissions"] = string(uiPermsJSON)
-				needsUpdate = true
-			}
-			if _, ok := annotations["rbac.authorization.halo.run/display-name"]; !ok {
-				annotations["rbac.authorization.halo.run/display-name"] = r.displayName
-				needsUpdate = true
-			}
-			if r.systemReserved {
-				if existingRole.Metadata.Labels == nil {
-					existingRole.Metadata.Labels = make(map[string]string)
-				}
-				if existingRole.Metadata.Labels[security.RoleLabelSystemReserved] != "true" {
-					existingRole.Metadata.Labels[security.RoleLabelSystemReserved] = "true"
-					needsUpdate = true
-				}
-			}
-			if needsUpdate {
-				if err := i.client.Update(ctx, existingRole); err != nil {
-					return err
-				}
-			}
+		if err := i.createOrUpdateRole(ctx, r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (i *Installer) createOrUpdateRole(ctx context.Context, r RoleDefinition) error {
+	existingRole, err := i.getRole(ctx, r.Name)
+	if err != nil {
+		role := security.NewRole(r.Name)
+		role.Spec = security.RoleSpec{
+			DisplayName: r.DisplayName,
+			Rules:       r.Rules,
+		}
+		if r.SystemReserved {
+			role.Metadata.Labels[security.RoleLabelSystemReserved] = "true"
+		}
+		if len(r.UIPermissions) > 0 {
+			uiPermsJSON, _ := json.Marshal(r.UIPermissions)
+			role.Metadata.GetAnnotations()["rbac.authorization.halo.run/ui-permissions"] = string(uiPermsJSON)
+		}
+		role.Metadata.GetAnnotations()["rbac.authorization.halo.run/display-name"] = r.DisplayName
+		return i.client.Create(ctx, role)
+	}
+
+	return i.updateExistingRole(ctx, existingRole, r)
+}
+
+func (i *Installer) updateExistingRole(ctx context.Context, existingRole *security.Role, r RoleDefinition) error {
+	annotations := existingRole.Metadata.GetAnnotations()
+	needsUpdate := false
+
+	if _, ok := annotations["rbac.authorization.halo.run/ui-permissions"]; !ok && len(r.UIPermissions) > 0 {
+		uiPermsJSON, _ := json.Marshal(r.UIPermissions)
+		annotations["rbac.authorization.halo.run/ui-permissions"] = string(uiPermsJSON)
+		needsUpdate = true
+	}
+	if _, ok := annotations["rbac.authorization.halo.run/display-name"]; !ok {
+		annotations["rbac.authorization.halo.run/display-name"] = r.DisplayName
+		needsUpdate = true
+	}
+	if r.SystemReserved {
+		if existingRole.Metadata.Labels == nil {
+			existingRole.Metadata.Labels = make(map[string]string)
+		}
+		if existingRole.Metadata.Labels[security.RoleLabelSystemReserved] != "true" {
+			existingRole.Metadata.Labels[security.RoleLabelSystemReserved] = "true"
+			needsUpdate = true
 		}
 	}
 
+	if needsUpdate {
+		return i.client.Update(ctx, existingRole)
+	}
 	return nil
 }
 

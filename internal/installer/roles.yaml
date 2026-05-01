@@ -1,0 +1,42 @@
+roles:
+  - name: super-role
+    displayName: 超级管理员
+    systemReserved: true
+    rules:
+      - apiGroups: ["*"]
+        resources: ["*"]
+        verbs: ["*"]
+    uiPermissions: ["*"]
+  
+  - name: admin
+    displayName: 文章管理员
+    systemReserved: true
+    rules:
+      - apiGroups: ["*"]
+        resources: ["*"]
+        verbs: ["*"]
+    uiPermissions: ["*"]
+  
+  - name: author
+    displayName: 作者
+    systemReserved: true
+    rules:
+      - apiGroups: ["content.halo.run"]
+        resources: ["posts", "tags", "categories"]
+        verbs: ["create", "update", "delete", "get", "list"]
+    uiPermissions: 
+      - "system:posts:view"
+      - "system:posts:manage"
+      - "system:tags:view"
+      - "system:tags:manage"
+      - "system:categories:view"
+      - "system:categories:manage"
+  
+  - name: guest
+    displayName: 访客
+    systemReserved: true
+    rules:
+      - apiGroups: ["content.halo.run"]
+        resources: ["posts"]
+        verbs: ["get", "list"]
+    uiPermissions: ["system:posts:view"]
