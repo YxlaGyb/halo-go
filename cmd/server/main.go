@@ -29,6 +29,7 @@ func main() {
 	}
 
 	r := gin.New()
+	r.Use(middleware.CORS())
 	r.Use(middleware.Logger(app.Logger, app.Config))
 	r.Use(middleware.Recovery(app.Logger))
 
