@@ -12,6 +12,7 @@ import (
 	"openolah/internal/extension/resource"
 	"openolah/internal/extension/security"
 	"openolah/internal/extension/settings"
+	"openolah/internal/models"
 )
 
 type RestoreService struct {
@@ -28,7 +29,7 @@ func (s *RestoreService) RestoreFromFile(filepath string) error {
 		return fmt.Errorf("failed to read backup file: %w", err)
 	}
 
-	var backupData BackupData
+	var backupData models.BackupData
 	if err := json.Unmarshal(data, &backupData); err != nil {
 		return fmt.Errorf("failed to parse backup file: %w", err)
 	}
@@ -36,7 +37,7 @@ func (s *RestoreService) RestoreFromFile(filepath string) error {
 	return s.restoreAll(context.Background(), &backupData)
 }
 
-func (s *RestoreService) restoreAll(ctx context.Context, data *BackupData) error {
+func (s *RestoreService) restoreAll(ctx context.Context, data *models.BackupData) error {
 	if err := s.restoreUsers(ctx, data.Users); err != nil {
 		return fmt.Errorf("failed to restore users: %w", err)
 	}
@@ -68,11 +69,11 @@ func (s *RestoreService) restoreAll(ctx context.Context, data *BackupData) error
 	return nil
 }
 
-func (s *RestoreService) restoreUsers(ctx context.Context, users []UserBackup) error {
+func (s *RestoreService) restoreUsers(ctx context.Context, users []models.UserBackup) error {
 	for _, user := range users {
 		existing := &security.User{}
 		err := s.client.Get(ctx, user.Name, existing)
-		
+
 		createdAt, _ := time.Parse(time.RFC3339, user.CreatedAt)
 
 		if err != nil {
@@ -102,7 +103,7 @@ func (s *RestoreService) restoreUsers(ctx context.Context, users []UserBackup) e
 	return nil
 }
 
-func (s *RestoreService) restoreCategories(ctx context.Context, categories []CategoryBackup) error {
+func (s *RestoreService) restoreCategories(ctx context.Context, categories []models.CategoryBackup) error {
 	for _, cat := range categories {
 		existing := &content.Category{}
 		err := s.client.Get(ctx, cat.Name, existing)
@@ -138,7 +139,7 @@ func (s *RestoreService) restoreCategories(ctx context.Context, categories []Cat
 	return nil
 }
 
-func (s *RestoreService) restoreTags(ctx context.Context, tags []TagBackup) error {
+func (s *RestoreService) restoreTags(ctx context.Context, tags []models.TagBackup) error {
 	for _, tag := range tags {
 		existing := &content.Tag{}
 		err := s.client.Get(ctx, tag.Name, existing)
@@ -168,7 +169,7 @@ func (s *RestoreService) restoreTags(ctx context.Context, tags []TagBackup) erro
 	return nil
 }
 
-func (s *RestoreService) restorePosts(ctx context.Context, posts []PostBackup) error {
+func (s *RestoreService) restorePosts(ctx context.Context, posts []models.PostBackup) error {
 	for _, post := range posts {
 		existing := &content.Post{}
 		err := s.client.Get(ctx, post.Name, existing)
@@ -222,7 +223,7 @@ func (s *RestoreService) restorePosts(ctx context.Context, posts []PostBackup) e
 	return nil
 }
 
-func (s *RestoreService) restorePages(ctx context.Context, pages []PageBackup) error {
+func (s *RestoreService) restorePages(ctx context.Context, pages []models.PageBackup) error {
 	for _, page := range pages {
 		existing := &content.SinglePage{}
 		err := s.client.Get(ctx, page.Name, existing)
@@ -272,7 +273,7 @@ func (s *RestoreService) restorePages(ctx context.Context, pages []PageBackup) e
 	return nil
 }
 
-func (s *RestoreService) restoreMenus(ctx context.Context, menus []MenuBackup) error {
+func (s *RestoreService) restoreMenus(ctx context.Context, menus []models.MenuBackup) error {
 	for _, menu := range menus {
 		existing := &core.Menu{}
 		err := s.client.Get(ctx, menu.Name, existing)
@@ -300,7 +301,7 @@ func (s *RestoreService) restoreMenus(ctx context.Context, menus []MenuBackup) e
 	return nil
 }
 
-func (s *RestoreService) convertToMenuItems(items []MenuItemBackup) []core.MenuItem {
+func (s *RestoreService) convertToMenuItems(items []models.MenuItemBackup) []core.MenuItem {
 	if len(items) == 0 {
 		return nil
 	}
@@ -318,7 +319,7 @@ func (s *RestoreService) convertToMenuItems(items []MenuItemBackup) []core.MenuI
 	return menuItems
 }
 
-func (s *RestoreService) restoreConfigMaps(ctx context.Context, configMaps []ConfigMapBackup) error {
+func (s *RestoreService) restoreConfigMaps(ctx context.Context, configMaps []models.ConfigMapBackup) error {
 	for _, cm := range configMaps {
 		existing := &settings.ConfigMap{}
 		err := s.client.Get(ctx, cm.Name, existing)
