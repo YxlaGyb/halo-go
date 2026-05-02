@@ -3,8 +3,9 @@ package public
 import (
 	"github.com/gin-gonic/gin"
 
-	"openolah/internal/handlers"
+	"openolah/internal/handler/public"
 	"openolah/internal/router"
+	"openolah/internal/service"
 )
 
 type PostRouter struct{}
@@ -14,13 +15,16 @@ func NewPostRouter() *PostRouter {
 }
 
 func (r *PostRouter) Register(engine *gin.Engine, deps *router.Dependencies) {
-	public := engine.Group(router.GroupVersionPublic.Path())
+	categoryService := service.NewCategoryService(deps.ExtClient)
+	categoryHandler := public.NewCategoryHandler(categoryService)
+
+	publicGroup := engine.Group(router.GroupVersionPublic.Path())
 	{
-		public.GET("/posts", handlers.ListPublicPosts)
-		public.GET("/posts/:id", handlers.GetPublicPost)
-		public.GET("/categories", handlers.ListPublicCategories)
-		public.GET("/tags", handlers.ListPublicTags)
-		public.GET("/categories/:id/posts", handlers.ListPublicPostsByCategory)
-		public.GET("/tags/:id/posts", handlers.ListPublicPostsByTag)
+		publicGroup.GET("/posts", public.ListPublicPosts)
+		publicGroup.GET("/posts/:id", public.GetPublicPost)
+		publicGroup.GET("/categories", categoryHandler.ListCategories)
+		publicGroup.GET("/tags", public.ListPublicTags)
+		publicGroup.GET("/categories/:id/posts", public.ListPublicPostsByCategory)
+		publicGroup.GET("/tags/:id/posts", public.ListPublicPostsByTag)
 	}
 }

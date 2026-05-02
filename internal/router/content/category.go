@@ -3,8 +3,9 @@ package content
 import (
 	"github.com/gin-gonic/gin"
 
-	"openolah/internal/handlers"
+	handler "openolah/internal/handler/content"
 	"openolah/internal/router"
+	"openolah/internal/service"
 )
 
 type CategoryRouter struct{}
@@ -14,12 +15,15 @@ func NewCategoryRouter() *CategoryRouter {
 }
 
 func (r *CategoryRouter) Register(engine *gin.Engine, deps *router.Dependencies) {
+	categoryService := service.NewCategoryService(deps.ExtClient)
+	categoryHandler := handler.NewCategoryHandler(categoryService)
+
 	content := engine.Group(router.GroupVersionContent.Path())
 	{
-		content.GET("/categories", handlers.ListCategories)
-		content.POST("/categories", handlers.CreateCategory)
-		content.GET("/categories/:name", handlers.GetCategory)
-		content.PUT("/categories/:name", handlers.UpdateCategory)
-		content.DELETE("/categories/:name", handlers.DeleteCategory)
+		content.GET("/categories", categoryHandler.ListCategories)
+		content.POST("/categories", categoryHandler.CreateCategory)
+		content.GET("/categories/:name", categoryHandler.GetCategory)
+		content.PUT("/categories/:name", categoryHandler.UpdateCategory)
+		content.DELETE("/categories/:name", categoryHandler.DeleteCategory)
 	}
 }

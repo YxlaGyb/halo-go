@@ -3,7 +3,7 @@ package console
 import (
 	"github.com/gin-gonic/gin"
 
-	"openolah/internal/handlers"
+	"openolah/internal/handler/console"
 	"openolah/internal/middleware"
 	"openolah/internal/router"
 )
@@ -18,11 +18,11 @@ func (r *AttachmentRouter) Register(engine *gin.Engine, deps *router.Dependencie
 	protected := engine.Group(router.GroupVersionConsole.Path())
 	protected.Use(middleware.AuthMiddleware())
 	{
-		protected.GET("/attachments", handlers.ListAttachments)
-		protected.POST("/attachments/upload", handlers.UploadAttachment)
-		protected.POST("/attachments/-/upload-from-url", handlers.ExternalTransferAttachment)
-		protected.GET("/attachments/:name", handlers.GetAttachment)
-		protected.PUT("/attachments/:name", handlers.UpdateAttachment)
-		protected.DELETE("/attachments/:name", handlers.DeleteAttachment)
+		protected.GET("/attachments", console.ListAttachments)
+		protected.POST("/attachments/upload", console.UploadAttachment)
+		protected.POST("/attachments/-/upload-from-url", console.ExternalTransferAttachment)
+		protected.GET("/attachments/:name", console.GetAttachment)
+		protected.PUT("/attachments/:name", console.UpdateAttachment)
+		protected.DELETE("/attachments/:name", console.DeleteAttachment)
 	}
 }

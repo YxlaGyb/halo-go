@@ -8,7 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
-	"openolah/internal/handlers"
+	handlerSetup "openolah/internal/handler/setup"
 	"openolah/internal/router"
 	"openolah/internal/setup"
 )
@@ -36,9 +36,9 @@ func (r *SetupRouter) Register(engine *gin.Engine, deps *router.Dependencies) {
 		c.String(http.StatusNotFound, "Setup page not found")
 	})
 
-	engine.POST("/system/setup", handlers.SetupHandler(r.db))
-	engine.POST("/system/setup/database/test", handlers.TestDatabaseConnection)
-	engine.POST("/system/setup/multi-step", handlers.MultiStepSetupHandler())
+	engine.POST("/system/setup", handlerSetup.SetupHandler(r.db))
+	engine.POST("/system/setup/database/test", handlerSetup.TestDatabaseConnection)
+	engine.POST("/system/setup/multi-step", handlerSetup.MultiStepSetupHandler())
 
 	engine.GET("/apis/api.console.halo.run/v1alpha1/system/is-setup", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
@@ -54,9 +54,9 @@ func (r *SetupRouter) Register(engine *gin.Engine, deps *router.Dependencies) {
 			})
 		})
 
-		api.POST("/system/setup", handlers.ExtendedSetupHandler())
+		api.POST("/system/setup", handlerSetup.ExtendedSetupHandler())
 
-		api.POST("/system/setup/database/test", handlers.TestDatabaseConnection)
+		api.POST("/system/setup/database/test", handlerSetup.TestDatabaseConnection)
 	}
 }
 

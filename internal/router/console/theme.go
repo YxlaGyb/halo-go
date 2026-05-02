@@ -3,7 +3,7 @@ package console
 import (
 	"github.com/gin-gonic/gin"
 
-	"openolah/internal/handlers"
+	handlerConsole "openolah/internal/handler/console"
 	"openolah/internal/router"
 )
 
@@ -14,25 +14,23 @@ func NewThemeRouter() *ThemeRouter {
 }
 
 func (r *ThemeRouter) Register(engine *gin.Engine, deps *router.Dependencies) {
-	console := engine.Group(router.GroupVersionConsole.Path())
+	consoleGroup := engine.Group(router.GroupVersionConsole.Path())
 	{
-		console.GET("/themes", handlers.ListThemes)
-		console.GET("/themes/active", handlers.GetActiveTheme)
-		console.GET("/themes/-/activation", handlers.GetActiveTheme)
-		console.POST("/themes/-/install-from-uri", handlers.InstallThemeFromUri)
-		console.POST("/themes/-/install", handlers.InstallThemeFromZip)
-		console.GET("/themes/:name", handlers.GetTheme)
-		console.POST("/themes/:name/install", handlers.InstallTheme)
-		console.DELETE("/themes/:name", handlers.UninstallTheme)
-		console.PUT("/themes/:name/activation", handlers.ActivateTheme)
-		console.GET("/themes/:name/templates", handlers.ListThemeTemplates)
-		console.GET("/themes/:name/setting", handlers.GetThemeSettings)
-		console.PUT("/themes/:name/setting", handlers.UpdateThemeSettings)
-		// Keep backward compatibility
-		console.GET("/themes/:name/settings", handlers.GetThemeSettings)
-		console.PUT("/themes/:name/settings", handlers.UpdateThemeSettings)
-		// Theme JSON config endpoints
-		console.GET("/themes/:name/json-config", handlers.GetThemeJsonConfig)
-		console.PUT("/themes/:name/json-config", handlers.UpdateThemeJsonConfig)
+		consoleGroup.GET("/themes", handlerConsole.ListThemes)
+		consoleGroup.GET("/themes/active", handlerConsole.GetActiveTheme)
+		consoleGroup.GET("/themes/-/activation", handlerConsole.GetActiveTheme)
+		consoleGroup.POST("/themes/-/install-from-uri", handlerConsole.InstallThemeFromUri)
+		consoleGroup.POST("/themes/-/install", handlerConsole.InstallThemeFromZip)
+		consoleGroup.GET("/themes/:name", handlerConsole.GetTheme)
+		consoleGroup.POST("/themes/:name/install", handlerConsole.InstallTheme)
+		consoleGroup.DELETE("/themes/:name", handlerConsole.UninstallTheme)
+		consoleGroup.PUT("/themes/:name/activation", handlerConsole.ActivateTheme)
+		consoleGroup.GET("/themes/:name/templates", handlerConsole.ListThemeTemplates)
+		consoleGroup.GET("/themes/:name/setting", handlerConsole.GetThemeSettings)
+		consoleGroup.PUT("/themes/:name/setting", handlerConsole.UpdateThemeSettings)
+		consoleGroup.GET("/themes/:name/settings", handlerConsole.GetThemeSettings)
+		consoleGroup.PUT("/themes/:name/settings", handlerConsole.UpdateThemeSettings)
+		consoleGroup.GET("/themes/:name/json-config", handlerConsole.GetThemeJsonConfig)
+		consoleGroup.PUT("/themes/:name/json-config", handlerConsole.UpdateThemeJsonConfig)
 	}
 }

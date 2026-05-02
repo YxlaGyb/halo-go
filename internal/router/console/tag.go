@@ -3,7 +3,7 @@ package console
 import (
 	"github.com/gin-gonic/gin"
 
-	"openolah/internal/handlers"
+	handlerConsole "openolah/internal/handler/console"
 	"openolah/internal/middleware"
 	"openolah/internal/router"
 )
@@ -15,13 +15,14 @@ func NewTagRouter() *TagRouter {
 }
 
 func (r *TagRouter) Register(engine *gin.Engine, deps *router.Dependencies) {
-	protected := engine.Group(router.GroupVersionConsole.Path())
+	consoleGroup := engine.Group(router.GroupVersionConsole.Path())
+	protected := consoleGroup.Group("")
 	protected.Use(middleware.AuthMiddleware())
 	{
-		protected.GET("/tags", handlers.ListTags)
-		protected.POST("/tags", handlers.CreateTag)
-		protected.GET("/tags/:id", handlers.GetTag)
-		protected.PUT("/tags/:id", handlers.UpdateTag)
-		protected.DELETE("/tags/:id", handlers.DeleteTag)
+		protected.GET("/tags", handlerConsole.ListTags)
+		protected.POST("/tags", handlerConsole.CreateTag)
+		protected.GET("/tags/:id", handlerConsole.GetTag)
+		protected.PUT("/tags/:id", handlerConsole.UpdateTag)
+		protected.DELETE("/tags/:id", handlerConsole.DeleteTag)
 	}
 }

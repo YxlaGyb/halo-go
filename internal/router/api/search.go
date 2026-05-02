@@ -3,7 +3,7 @@ package api
 import (
 	"github.com/gin-gonic/gin"
 
-	"openolah/internal/handlers"
+	handlerAPI "openolah/internal/handler/api"
 	"openolah/internal/router"
 )
 
@@ -14,8 +14,8 @@ func NewSearchRouter() *SearchRouter {
 }
 
 func (r *SearchRouter) Register(engine *gin.Engine, deps *router.Dependencies) {
-	api := engine.Group(router.GroupVersionAPI.Path())
-	api.POST("/indices/-/search", func(c *gin.Context) {
-		handlers.SearchPosts(c, deps.ExtClient)
+	apiGroup := engine.Group(router.GroupVersionAPI.Path())
+	apiGroup.POST("/indices/-/search", func(c *gin.Context) {
+		handlerAPI.SearchPosts(c, deps.ExtClient)
 	})
 }

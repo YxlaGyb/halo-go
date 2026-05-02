@@ -3,7 +3,7 @@ package api
 import (
 	"github.com/gin-gonic/gin"
 
-	"openolah/internal/handlers"
+	"openolah/internal/handler/console"
 	"openolah/internal/middleware"
 	"openolah/internal/router"
 )
@@ -18,7 +18,7 @@ func (r *AuthProviderRouter) Register(engine *gin.Engine, deps *router.Dependenc
 	auth := engine.Group(router.GroupVersionAuth.Path())
 	auth.Use(middleware.AuthMiddleware())
 	{
-		auth.GET("/authproviders", handlers.ListAuthProviders)
-		auth.GET("/authproviders/:name", handlers.GetAuthProvider)
+		auth.GET("/authproviders", console.ListAuthProviders)
+		auth.GET("/authproviders/:name", console.GetAuthProvider)
 	}
 }

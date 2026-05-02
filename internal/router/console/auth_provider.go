@@ -3,7 +3,7 @@ package console
 import (
 	"github.com/gin-gonic/gin"
 
-	"openolah/internal/handlers"
+	"openolah/internal/handler/console"
 	"openolah/internal/middleware"
 	"openolah/internal/router"
 )
@@ -18,12 +18,12 @@ func (r *AuthProviderRouter) Register(engine *gin.Engine, deps *router.Dependenc
 	protected := engine.Group(router.GroupVersionConsole.Path())
 	protected.Use(middleware.AuthMiddleware())
 	{
-		protected.GET("/auth-providers", handlers.ListAuthProviders)
-		protected.GET("/auth-providers/:name", handlers.GetAuthProvider)
-		protected.POST("/auth-providers", handlers.CreateAuthProvider)
-		protected.PUT("/auth-providers/:name", handlers.UpdateAuthProvider)
-		protected.DELETE("/auth-providers/:name", handlers.DeleteAuthProvider)
-		protected.PUT("/auth-providers/:name/enable", handlers.EnableAuthProvider)
-		protected.PUT("/auth-providers/:name/disable", handlers.DisableAuthProvider)
+		protected.GET("/auth-providers", console.ListAuthProviders)
+		protected.GET("/auth-providers/:name", console.GetAuthProvider)
+		protected.POST("/auth-providers", console.CreateAuthProvider)
+		protected.PUT("/auth-providers/:name", console.UpdateAuthProvider)
+		protected.DELETE("/auth-providers/:name", console.DeleteAuthProvider)
+		protected.PUT("/auth-providers/:name/enable", console.EnableAuthProvider)
+		protected.PUT("/auth-providers/:name/disable", console.DisableAuthProvider)
 	}
 }

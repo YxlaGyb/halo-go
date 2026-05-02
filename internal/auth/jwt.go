@@ -32,6 +32,11 @@ func GenerateToken(userID uint, username string) (string, error) {
 	return token.SignedString(jwtKey)
 }
 
+func GenerateTokenString(userID uint, username string) string {
+	token, _ := GenerateToken(userID, username)
+	return token
+}
+
 func ValidateToken(tokenString string) (*Claims, error) {
 	claims := &Claims{}
 

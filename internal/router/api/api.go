@@ -3,7 +3,7 @@ package api
 import (
 	"github.com/gin-gonic/gin"
 
-	"openolah/internal/handlers"
+	handlerConsole "openolah/internal/handler/console"
 	"openolah/internal/middleware"
 	"openolah/internal/router"
 )
@@ -18,12 +18,12 @@ func (r *APIRouter) Register(engine *gin.Engine, deps *router.Dependencies) {
 	api := engine.Group("/api/v1alpha1")
 	api.Use(middleware.AuthMiddleware())
 	{
-		api.GET("/roles", handlers.ListRoles)
-		api.GET("/roles/:name", handlers.GetRole)
-		api.GET("/menus", handlers.ListMenus)
-		api.POST("/menus", handlers.CreateMenu)
-		api.GET("/menus/:name", handlers.GetMenu)
-		api.PUT("/menus/:name", handlers.UpdateMenu)
-		api.DELETE("/menus/:name", handlers.DeleteMenu)
+		api.GET("/roles", handlerConsole.ListRoles)
+		api.GET("/roles/:name", handlerConsole.GetRole)
+		api.GET("/menus", handlerConsole.ListMenus)
+		api.POST("/menus", handlerConsole.CreateMenu)
+		api.GET("/menus/:name", handlerConsole.GetMenu)
+		api.PUT("/menus/:name", handlerConsole.UpdateMenu)
+		api.DELETE("/menus/:name", handlerConsole.DeleteMenu)
 	}
 }

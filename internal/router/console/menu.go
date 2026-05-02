@@ -3,7 +3,7 @@ package console
 import (
 	"github.com/gin-gonic/gin"
 
-	"openolah/internal/handlers"
+	"openolah/internal/handler/console"
 	"openolah/internal/middleware"
 	"openolah/internal/router"
 )
@@ -18,14 +18,14 @@ func (r *MenuRouter) Register(engine *gin.Engine, deps *router.Dependencies) {
 	protected := engine.Group(router.GroupVersionConsole.Path())
 	protected.Use(middleware.AuthMiddleware())
 	{
-		protected.GET("/menus", handlers.ListMenus)
-		protected.POST("/menus", handlers.CreateMenu)
-		protected.GET("/menus/:id", handlers.GetMenu)
-		protected.PUT("/menus/:id", handlers.UpdateMenu)
-		protected.DELETE("/menus/:id", handlers.DeleteMenu)
-		protected.GET("/menus/:id/items", handlers.ListMenuItems)
-		protected.POST("/menus/:id/items", handlers.CreateMenuItem)
-		protected.PUT("/menus/:id/items/:itemId", handlers.UpdateMenuItem)
-		protected.DELETE("/menus/:id/items/:itemId", handlers.DeleteMenuItem)
+		protected.GET("/menus", console.ListMenus)
+		protected.POST("/menus", console.CreateMenu)
+		protected.GET("/menus/:id", console.GetMenu)
+		protected.PUT("/menus/:id", console.UpdateMenu)
+		protected.DELETE("/menus/:id", console.DeleteMenu)
+		protected.GET("/menus/:id/items", console.ListMenuItems)
+		protected.POST("/menus/:id/items", console.CreateMenuItem)
+		protected.PUT("/menus/:id/items/:itemId", console.UpdateMenuItem)
+		protected.DELETE("/menus/:id/items/:itemId", console.DeleteMenuItem)
 	}
 }

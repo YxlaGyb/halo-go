@@ -3,7 +3,7 @@ package uc
 import (
 	"github.com/gin-gonic/gin"
 
-	"openolah/internal/handlers"
+	"openolah/internal/handler/console"
 	"openolah/internal/middleware"
 	"openolah/internal/router"
 )
@@ -18,6 +18,6 @@ func (r *SettingRouter) Register(engine *gin.Engine, deps *router.Dependencies) 
 	apiV1 := engine.Group("/api/v1alpha1")
 	apiV1.Use(middleware.AuthMiddleware())
 	{
-		apiV1.GET("/settings/:name", handlers.GetSetting)
+		apiV1.GET("/settings/:name", console.GetSetting)
 	}
 }

@@ -12,7 +12,7 @@ import (
 	"openolah/internal/extension/resource"
 	"openolah/internal/extension/scheme"
 	"openolah/internal/extension/settings"
-	"openolah/internal/handlers"
+	handlerConsole "openolah/internal/handler/console"
 	"openolah/internal/router"
 	"openolah/internal/router/api"
 	"openolah/internal/router/console"
@@ -64,19 +64,19 @@ func initDirectories() error {
 }
 
 func initServices(db *gorm.DB, r *gin.Engine) *router.Dependencies {
-	handlers.SetDB(db)
+	handlerConsole.SetDB(db)
 
 	schemeMgr := scheme.NewDefaultSchemeManager()
 	extStore := resource.NewPostgresExtensionStore(db, schemeMgr)
 	extClient := resource.NewExtensionClient(extStore, schemeMgr)
-	handlers.SetExtensionClient(extClient)
-	handlers.SetBackupClient(extClient)
+	handlerConsole.SetExtensionClient(extClient)
+	handlerConsole.SetBackupClient(extClient)
 
-	handlers.SetStatsService(stats.NewStatsService(db, extClient))
+	handlerConsole.SetStatsService(stats.NewStatsService(db, extClient))
 
 	setup.InitDB(db)
-	handlers.InitBackupServices()
-	handlers.InitPluginSystem(DefaultPluginDir, r)
+	handlerConsole.InitBackupServices()
+	handlerConsole.InitPluginSystem(DefaultPluginDir, r)
 
 	themeManager := theme.InitThemeManager(DefaultThemeDir)
 	templateEngine := theme.InitTemplateEngine(themeManager)

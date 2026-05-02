@@ -3,7 +3,7 @@ package console
 import (
 	"github.com/gin-gonic/gin"
 
-	"openolah/internal/handlers"
+	handler "openolah/internal/handler/console"
 	"openolah/internal/router"
 )
 
@@ -16,7 +16,7 @@ func NewAuthRouter() *AuthRouter {
 func (r *AuthRouter) Register(engine *gin.Engine, deps *router.Dependencies) {
 	console := engine.Group(router.GroupVersionConsole.Path())
 	{
-		console.POST("/register", handlers.Register)
-		console.POST("/login", handlers.Login)
+		console.POST("/register", handler.Register)
+		console.POST("/login", handler.Login)
 	}
 }

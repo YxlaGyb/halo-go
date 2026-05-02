@@ -3,7 +3,7 @@ package uc
 import (
 	"github.com/gin-gonic/gin"
 
-	"openolah/internal/handlers"
+	"openolah/internal/handler/console"
 	"openolah/internal/middleware"
 	"openolah/internal/router"
 )
@@ -18,8 +18,8 @@ func (r *UserPreferenceRouter) Register(engine *gin.Engine, deps *router.Depende
 	uc := engine.Group(router.GroupVersionUC.Path())
 	uc.Use(middleware.AuthMiddleware())
 	{
-		uc.GET("/user-preferences/:group", handlers.GetUserPreference())
-		uc.PUT("/user-preferences/:group", handlers.UpdateUserPreference())
-		uc.GET("/annotationsettings", handlers.ListAnnotationSettings)
+		uc.GET("/user-preferences/:group", console.GetUserPreference())
+		uc.PUT("/user-preferences/:group", console.UpdateUserPreference())
+		uc.GET("/annotationsettings", console.ListAnnotationSettings)
 	}
 }

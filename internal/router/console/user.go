@@ -3,7 +3,7 @@ package console
 import (
 	"github.com/gin-gonic/gin"
 
-	"openolah/internal/handlers"
+	handlerConsole "openolah/internal/handler/console"
 	"openolah/internal/middleware"
 	"openolah/internal/router"
 )
@@ -18,13 +18,13 @@ func (r *UserRouter) Register(engine *gin.Engine, deps *router.Dependencies) {
 	protected := engine.Group(router.GroupVersionConsole.Path())
 	protected.Use(middleware.AuthMiddleware())
 	{
-		protected.GET("/users", handlers.ListUsers)
-		protected.POST("/users", handlers.CreateUser)
-		protected.GET("/users/-", handlers.GetCurrentUser)
-		protected.GET("/users/-/permissions", handlers.GetUserPermissions)
-		protected.GET("/users/:id", handlers.GetUser)
-		protected.PUT("/users/:id", handlers.UpdateUser)
-		protected.DELETE("/users/:id", handlers.DeleteUser)
-		protected.PUT("/users/:id/password", handlers.UpdatePassword)
+		protected.GET("/users", handlerConsole.ListUsers)
+		protected.POST("/users", handlerConsole.CreateUser)
+		protected.GET("/users/-", handlerConsole.GetCurrentUser)
+		protected.GET("/users/-/permissions", handlerConsole.GetUserPermissions)
+		protected.GET("/users/:id", handlerConsole.GetUser)
+		protected.PUT("/users/:id", handlerConsole.UpdateUser)
+		protected.DELETE("/users/:id", handlerConsole.DeleteUser)
+		protected.PUT("/users/:id/password", handlerConsole.UpdatePassword)
 	}
 }

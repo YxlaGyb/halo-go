@@ -3,7 +3,7 @@ package content
 import (
 	"github.com/gin-gonic/gin"
 
-	"openolah/internal/handlers"
+	handlerContent "openolah/internal/handler/content"
 	"openolah/internal/router"
 )
 
@@ -14,8 +14,8 @@ func NewSnapshotRouter() *SnapshotRouter {
 }
 
 func (r *SnapshotRouter) Register(engine *gin.Engine, deps *router.Dependencies) {
-	content := engine.Group(router.GroupVersionContent.Path())
+	contentGroup := engine.Group(router.GroupVersionContent.Path())
 	{
-		content.GET("/snapshots/:id", handlers.GetSnapshot)
+		contentGroup.GET("/snapshots/:id", handlerContent.GetSnapshot)
 	}
 }

@@ -3,7 +3,7 @@ package uc
 import (
 	"github.com/gin-gonic/gin"
 
-	"openolah/internal/handlers"
+	"openolah/internal/handler/console"
 	"openolah/internal/middleware"
 	"openolah/internal/router"
 )
@@ -18,7 +18,7 @@ func (r *NotificationRouter) Register(engine *gin.Engine, deps *router.Dependenc
 	notification := engine.Group(router.GroupVersionNotification.Path())
 	notification.Use(middleware.AuthMiddleware())
 	{
-		notification.GET("/userspaces/:username/notifications", handlers.ListUserNotifications)
-		notification.PUT("/userspaces/:username/notifications/:name", handlers.MarkNotificationAsRead)
+		notification.GET("/userspaces/:username/notifications", console.ListUserNotifications)
+		notification.PUT("/userspaces/:username/notifications/:name", console.MarkNotificationAsRead)
 	}
 }

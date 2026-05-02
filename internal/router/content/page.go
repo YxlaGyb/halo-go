@@ -3,7 +3,7 @@ package content
 import (
 	"github.com/gin-gonic/gin"
 
-	"openolah/internal/handlers"
+	handlerConsole "openolah/internal/handler/console"
 	"openolah/internal/router"
 )
 
@@ -16,12 +16,12 @@ func NewPageRouter() *PageRouter {
 func (r *PageRouter) Register(engine *gin.Engine, deps *router.Dependencies) {
 	content := engine.Group(router.GroupVersionContent.Path())
 	{
-		content.GET("/singlepages", handlers.ListPages)
-		content.POST("/singlepages", handlers.CreatePage)
-		content.GET("/singlepages/:id", handlers.GetPage)
-		content.GET("/singlepages/:id/content", handlers.GetPageSnapshotContent)
-		content.PUT("/singlepages/:id", handlers.UpdatePageFull)
-		content.PATCH("/singlepages/:id", handlers.PatchPage)
-		content.DELETE("/singlepages/:id", handlers.DeletePage)
+		content.GET("/singlepages", handlerConsole.ListPages)
+		content.POST("/singlepages", handlerConsole.CreatePage)
+		content.GET("/singlepages/:id", handlerConsole.GetPage)
+		content.GET("/singlepages/:id/content", handlerConsole.GetPageSnapshotContent)
+		content.PUT("/singlepages/:id", handlerConsole.UpdatePageFull)
+		content.PATCH("/singlepages/:id", handlerConsole.PatchPage)
+		content.DELETE("/singlepages/:id", handlerConsole.DeletePage)
 	}
 }

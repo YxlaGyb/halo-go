@@ -3,7 +3,7 @@ package console
 import (
 	"github.com/gin-gonic/gin"
 
-	"openolah/internal/handlers"
+	"openolah/internal/handler/console"
 	"openolah/internal/middleware"
 	"openolah/internal/router"
 )
@@ -18,12 +18,12 @@ func (r *SettingRouter) Register(engine *gin.Engine, deps *router.Dependencies) 
 	protected := engine.Group(router.GroupVersionConsole.Path())
 	protected.Use(middleware.AuthMiddleware())
 	{
-		protected.GET("/settings", handlers.ListSettings)
-		protected.GET("/settings/:key", handlers.GetSetting)
-		protected.POST("/settings", handlers.SaveSetting)
-		protected.POST("/settings/batch", handlers.SaveSettingsBatch)
-		protected.DELETE("/settings/:key", handlers.DeleteSetting)
-		protected.GET("/settings/seo", handlers.GetSEOSettings)
-		protected.POST("/settings/seo", handlers.SaveSEOSettings)
+		protected.GET("/settings", console.ListSettings)
+		protected.GET("/settings/:key", console.GetSetting)
+		protected.POST("/settings", console.SaveSetting)
+		protected.POST("/settings/batch", console.SaveSettingsBatch)
+		protected.DELETE("/settings/:key", console.DeleteSetting)
+		protected.GET("/settings/seo", console.GetSEOSettings)
+		protected.POST("/settings/seo", console.SaveSEOSettings)
 	}
 }

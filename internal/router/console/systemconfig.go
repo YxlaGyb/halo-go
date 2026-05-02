@@ -3,7 +3,7 @@ package console
 import (
 	"github.com/gin-gonic/gin"
 
-	"openolah/internal/handlers"
+	handlerConsole "openolah/internal/handler/console"
 	"openolah/internal/middleware"
 	"openolah/internal/router"
 )
@@ -15,15 +15,11 @@ func NewSystemConfigRouter() *SystemConfigRouter {
 }
 
 func (r *SystemConfigRouter) Register(engine *gin.Engine, deps *router.Dependencies) {
-	gvConsoleStorage := router.GroupVersion{
-		Group:   "console.api.halo.run",
-		Version: "v1alpha1",
-	}
-
-	protected := engine.Group(gvConsoleStorage.Path())
+	consoleGroup := engine.Group(router.GroupVersionConsole.Path())
+	protected := consoleGroup.Group("")
 	protected.Use(middleware.AuthMiddleware())
 	{
-		protected.GET("/systemconfigs/:group", handlers.SystemConfigByGroup)
-		protected.PUT("/systemconfigs/:group", handlers.UpdateSystemConfigByGroup)
+		protected.GET("/systemconfigs/:group", handlerConsole.SystemConfigByGroup)
+		protected.PUT("/systemconfigs/:group", handlerConsole.UpdateSystemConfigByGroup)
 	}
 }

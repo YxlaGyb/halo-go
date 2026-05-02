@@ -3,7 +3,7 @@ package migration
 import (
 	"github.com/gin-gonic/gin"
 
-	"openolah/internal/handlers"
+	"openolah/internal/handler/console"
 	"openolah/internal/middleware"
 	"openolah/internal/router"
 )
@@ -23,9 +23,9 @@ func (r *BackupRouter) Register(engine *gin.Engine, deps *router.Dependencies) {
 	protected := engine.Group(gvMigration.Path())
 	protected.Use(middleware.AuthMiddleware())
 	{
-		protected.GET("/backups", handlers.ListBackups)
-		protected.POST("/backups", handlers.CreateBackup)
-		protected.GET("/backups/:filename", handlers.DownloadBackup)
-		protected.DELETE("/backups/:filename", handlers.DeleteBackup)
+		protected.GET("/backups", console.ListBackups)
+		protected.POST("/backups", console.CreateBackup)
+		protected.GET("/backups/:filename", console.DownloadBackup)
+		protected.DELETE("/backups/:filename", console.DeleteBackup)
 	}
 }

@@ -3,7 +3,7 @@ package content
 import (
 	"github.com/gin-gonic/gin"
 
-	"openolah/internal/handlers"
+	"openolah/internal/handler/content"
 	"openolah/internal/router"
 )
 
@@ -14,12 +14,12 @@ func NewTagRouter() *TagRouter {
 }
 
 func (r *TagRouter) Register(engine *gin.Engine, deps *router.Dependencies) {
-	content := engine.Group(router.GroupVersionContent.Path())
+	contentGroup := engine.Group(router.GroupVersionContent.Path())
 	{
-		content.GET("/tags", handlers.ListTags)
-		content.POST("/tags", handlers.CreateTag)
-		content.GET("/tags/:name", handlers.GetTag)
-		content.PUT("/tags/:name", handlers.UpdateTag)
-		content.DELETE("/tags/:name", handlers.DeleteTag)
+		contentGroup.GET("/tags", content.ListTags)
+		contentGroup.POST("/tags", content.CreateTag)
+		contentGroup.GET("/tags/:name", content.GetTag)
+		contentGroup.PUT("/tags/:name", content.UpdateTag)
+		contentGroup.DELETE("/tags/:name", content.DeleteTag)
 	}
 }

@@ -71,7 +71,7 @@ func (c *PostController) ListPosts(ctx *gin.Context) {
 		}
 	}
 
-	posts, err := c.postService.ListPosts(ctx, opts)
+	posts, _, err := c.postService.ListPosts(ctx, opts)
 	if err != nil {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

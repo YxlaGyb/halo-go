@@ -3,7 +3,7 @@ package console
 import (
 	"github.com/gin-gonic/gin"
 
-	"openolah/internal/handlers"
+	"openolah/internal/handler/console"
 	"openolah/internal/middleware"
 	"openolah/internal/router"
 )
@@ -18,13 +18,13 @@ func (r *StatsRouter) Register(engine *gin.Engine, deps *router.Dependencies) {
 	protected := engine.Group(router.GroupVersionConsole.Path())
 	protected.Use(middleware.AuthMiddleware())
 	{
-		protected.GET("/stats", handlers.GetStats)
-		protected.GET("/stats/dashboard", handlers.GetDashboardStats)
-		protected.GET("/stats/posts", handlers.GetPostStats)
-		protected.GET("/stats/comments", handlers.GetCommentStats)
-		protected.GET("/stats/users", handlers.GetUserStats)
-		protected.GET("/stats/visits", handlers.GetVisitStats)
-		protected.GET("/stats/recent-posts", handlers.GetRecentPosts)
-		protected.GET("/stats/pending-comments", handlers.GetPendingComments)
+		protected.GET("/stats", console.GetStats)
+		protected.GET("/stats/dashboard", console.GetDashboardStats)
+		protected.GET("/stats/posts", console.GetPostStats)
+		protected.GET("/stats/comments", console.GetCommentStats)
+		protected.GET("/stats/users", console.GetUserStats)
+		protected.GET("/stats/visits", console.GetVisitStats)
+		protected.GET("/stats/recent-posts", console.GetRecentPosts)
+		protected.GET("/stats/pending-comments", console.GetPendingComments)
 	}
 }

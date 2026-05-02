@@ -7,11 +7,11 @@ import (
 
 	"gorm.io/gorm"
 
-	"openolah/internal/comment"
 	"openolah/internal/extension/content"
 	"openolah/internal/extension/core"
 	"openolah/internal/extension/resource"
 	"openolah/internal/extension/security"
+	"openolah/internal/models"
 )
 
 type StatsService struct {
@@ -81,19 +81,19 @@ type CommentStats struct {
 func (s *StatsService) GetCommentStats(ctx context.Context) (*CommentStats, error) {
 	var total, pending, approved, rejected int64
 
-	if err := s.db.WithContext(ctx).Model(&comment.Comment{}).Count(&total).Error; err != nil {
+	if err := s.db.WithContext(ctx).Model(&models.Comment{}).Count(&total).Error; err != nil {
 		return nil, fmt.Errorf("failed to count comments: %w", err)
 	}
 
-	if err := s.db.WithContext(ctx).Model(&comment.Comment{}).Where("status = ?", comment.CommentStatusPending).Count(&pending).Error; err != nil {
+	if err := s.db.WithContext(ctx).Model(&models.Comment{}).Where("status = ?", models.CommentStatusPending).Count(&pending).Error; err != nil {
 		return nil, fmt.Errorf("failed to count pending comments: %w", err)
 	}
 
-	if err := s.db.WithContext(ctx).Model(&comment.Comment{}).Where("status = ?", comment.CommentStatusApproved).Count(&approved).Error; err != nil {
+	if err := s.db.WithContext(ctx).Model(&models.Comment{}).Where("status = ?", models.CommentStatusApproved).Count(&approved).Error; err != nil {
 		return nil, fmt.Errorf("failed to count approved comments: %w", err)
 	}
 
-	if err := s.db.WithContext(ctx).Model(&comment.Comment{}).Where("status = ?", comment.CommentStatusRejected).Count(&rejected).Error; err != nil {
+	if err := s.db.WithContext(ctx).Model(&models.Comment{}).Where("status = ?", models.CommentStatusRejected).Count(&rejected).Error; err != nil {
 		return nil, fmt.Errorf("failed to count rejected comments: %w", err)
 	}
 
@@ -244,11 +244,11 @@ func (s *StatsService) GetStats(ctx context.Context) (*SimpleDashboardStats, err
 		}
 	}
 
-	if err := s.db.WithContext(ctx).Model(&comment.Comment{}).Count(&comments).Error; err != nil {
+	if err := s.db.WithContext(ctx).Model(&models.Comment{}).Count(&comments).Error; err != nil {
 		comments = 0
 	}
 
-	if err := s.db.WithContext(ctx).Model(&comment.Comment{}).Where("status = ?", comment.CommentStatusApproved).Count(&approvedComments).Error; err != nil {
+	if err := s.db.WithContext(ctx).Model(&models.Comment{}).Where("status = ?", models.CommentStatusApproved).Count(&approvedComments).Error; err != nil {
 		approvedComments = 0
 	}
 
@@ -379,9 +379,9 @@ func (s *StatsService) GetPendingComments(ctx context.Context, limit int) ([]Pen
 		limit = 10
 	}
 
-	var comments []comment.Comment
+	var comments []models.Comment
 	if err := s.db.WithContext(ctx).
-		Where("status = ?", comment.CommentStatusPending).
+		Where("status = ?", models.CommentStatusPending).
 		Order("created_at DESC").
 		Limit(limit).
 		Select("id, post_id, author, content, status, created_at").
