@@ -16,24 +16,24 @@ func (tr *ThemeRouter) getConfigMap(ctx context.Context, name string) *settings.
 }
 
 func (tr *ThemeRouter) loadSiteInfoConfig(ctx context.Context, site *SiteData) {
-	cm := tr.getConfigMap(ctx, "site-info")
+	cm := tr.getConfigMap(ctx, "basic")
 	if cm == nil {
 		return
 	}
 
-	if title, ok := cm.Data["site_title"]; ok {
+	if title, ok := cm.Data["title"]; ok {
 		site.Title = title
 	}
-	if desc, ok := cm.Data["site_description"]; ok {
+	if desc, ok := cm.Data["description"]; ok {
 		site.Description = desc
 	}
-	if url, ok := cm.Data["external_url"]; ok {
+	if url, ok := cm.Data["externalUrl"]; ok {
 		site.URL = url
 	}
-	if logo, ok := cm.Data["site_logo"]; ok {
+	if logo, ok := cm.Data["logo"]; ok {
 		site.Logo = logo
 	}
-	if subtitle, ok := cm.Data["site_subtitle"]; ok {
+	if subtitle, ok := cm.Data["subtitle"]; ok {
 		site.Subtitle = subtitle
 	}
 }

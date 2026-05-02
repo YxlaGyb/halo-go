@@ -41,9 +41,25 @@ func GetSetting(c *gin.Context) {
 		return
 	}
 
+	// Return full system setting definition for "system" setting
+	if name == "system" {
+		c.JSON(http.StatusOK, getSystemSetting())
+		return
+	}
+
 	value, err := getSettingRecord(c.Request.Context(), name)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Setting not found"})
+		// Return empty setting instead of 404 for compatibility
+		c.JSON(http.StatusOK, gin.H{
+			"apiVersion": "v1alpha1",
+			"kind":       "Setting",
+			"metadata": gin.H{
+				"name": name,
+			},
+			"spec": gin.H{
+				"forms": []gin.H{},
+			},
+		})
 		return
 	}
 
@@ -51,6 +67,101 @@ func GetSetting(c *gin.Context) {
 		"key":   name,
 		"value": value,
 	})
+}
+
+// getSystemSetting returns the full system setting definition matching Halo's structure
+func getSystemSetting() gin.H {
+	return gin.H{
+		"apiVersion": "v1alpha1",
+		"kind":       "Setting",
+		"metadata": gin.H{
+			"name": "system",
+		},
+		"spec": gin.H{
+			"forms": []gin.H{
+				{
+					"group": "basic",
+					"label": "基本设置",
+					"formSchema": []gin.H{
+						{"$formkit": "text", "label": "站点标题", "name": "title", "validation": "required"},
+						{"$formkit": "text", "label": "站点副标题", "name": "subtitle"},
+						{"$formkit": "attachment", "label": "Logo", "name": "logo", "width": "4rem", "accepts": []string{"image/*"}},
+						{"$formkit": "attachment", "label": "Favicon", "name": "favicon", "width": "4rem", "accepts": []string{"image/*"}},
+						{"$formkit": "select", "label": "首选语言", "name": "language", "value": "zh-CN", "options": []gin.H{
+							{"label": "English", "value": "en"},
+							{"label": "简体中文", "value": "zh-CN"},
+						}},
+					},
+				},
+				{
+					"group": "post",
+					"label": "文章设置",
+					"formSchema": []gin.H{
+						{"$formkit": "number", "label": "文章列表显示条数", "name": "postPageSize", "value": 10, "min": 1, "max": 100},
+						{"$formkit": "number", "label": "归档页文章显示条数", "name": "archivePageSize", "value": 10, "min": 1, "max": 100},
+						{"$formkit": "number", "label": "分类页文章显示条数", "name": "categoryPageSize", "value": 10, "min": 1, "max": 100},
+						{"$formkit": "number", "label": "标签页文章显示条数", "name": "tagPageSize", "value": 10, "min": 1, "max": 100},
+						{"$formkit": "select", "label": "别名生成策略", "name": "slugGenerationStrategy", "value": "generateByTitle", "options": []gin.H{
+							{"label": "根据标题", "value": "generateByTitle"},
+							{"label": "时间戳", "value": "timestamp"},
+							{"label": "Short UUID", "value": "shortUUID"},
+						}},
+					},
+				},
+				{
+					"group": "seo",
+					"label": "SEO 设置",
+					"formSchema": []gin.H{
+						{"$formkit": "checkbox", "name": "blockSpiders", "label": "屏蔽搜索引擎", "value": false},
+						{"$formkit": "textarea", "name": "keywords", "label": "站点关键词", "auto-height": true},
+						{"$formkit": "textarea", "name": "description", "label": "站点描述", "auto-height": true},
+					},
+				},
+				{
+					"group": "user",
+					"label": "用户设置",
+					"formSchema": []gin.H{
+						{"$formkit": "checkbox", "name": "allowRegistration", "id": "allowRegistration", "key": "allowRegistration", "label": "开放注册", "value": false},
+						{"$formkit": "checkbox", "name": "mustVerifyEmailOnRegistration", "label": "注册需验证邮箱", "value": false},
+						{"$formkit": "textarea", "name": "protectedUsernames", "label": "保留用户名与名称", "value": "admin,administrator,root,system"},
+					},
+				},
+				{
+					"group": "comment",
+					"label": "评论设置",
+					"formSchema": []gin.H{
+						{"$formkit": "checkbox", "name": "enable", "value": true, "label": "启用评论"},
+						{"$formkit": "checkbox", "name": "requireReviewForNew", "value": true, "label": "新评论审核"},
+						{"$formkit": "checkbox", "name": "systemUserOnly", "value": false, "label": "仅允许注册用户评论"},
+					},
+				},
+				{
+					"group": "routeRules",
+					"label": "主题路由设置",
+					"formSchema": []gin.H{
+						{"$formkit": "checkbox", "label": "关闭主题预览", "name": "disableThemePreview", "value": false},
+						{"$formkit": "text", "label": "分类页路由前缀", "value": "categories", "name": "categories"},
+						{"$formkit": "text", "label": "标签页路由前缀", "value": "tags", "name": "tags"},
+						{"$formkit": "text", "label": "归档页路由前缀", "value": "archives", "name": "archives"},
+						{"$formkit": "select", "label": "文章详情页访问规则", "value": "/archives/{slug}", "name": "post", "options": []gin.H{
+							{"label": "/archives/{slug}", "value": "/archives/{slug}"},
+							{"label": "/archives/{name}", "value": "/archives/{name}"},
+							{"label": "/{year}/{slug}", "value": "/{year:\\d{4}}/{slug}"},
+						}},
+					},
+				},
+				{
+					"group": "codeInjection",
+					"label": "代码注入",
+					"formSchema": []gin.H{
+						{"$formkit": "code", "language": "html", "height": "200px", "label": "全局 head 标签", "name": "globalHead"},
+						{"$formkit": "code", "language": "html", "height": "200px", "label": "内容页 head 标签", "name": "contentHead"},
+						{"$formkit": "code", "language": "html", "height": "200px", "label": "页脚", "name": "footer"},
+					},
+				},
+			},
+		},
+	}
 }
 
 func ListSettings(c *gin.Context) {

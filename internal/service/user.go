@@ -176,6 +176,7 @@ func ConvertUserToHaloFormat(user security.User) map[string]interface{} {
 			"name":              username,
 			"creationTimestamp": user.Metadata.CreationTimestamp,
 			"labels":            user.Metadata.Labels,
+			"annotations":       user.Metadata.Annotations,
 		},
 		"spec": map[string]interface{}{
 			"displayName": user.Spec.DisplayName,
@@ -197,13 +198,20 @@ func BuildUserRoleObject(role *security.Role, roleName string) map[string]interf
 		}
 	}
 
+	annotations := role.Metadata.GetAnnotations()
+	if _, ok := annotations["rbac.authorization.halo.run/display-name"]; !ok {
+		if role.Spec.DisplayName != "" {
+			annotations["rbac.authorization.halo.run/display-name"] = role.Spec.DisplayName
+		}
+	}
+
 	return map[string]interface{}{
 		"apiVersion": "v1alpha1",
 		"kind":       "Role",
 		"metadata": map[string]interface{}{
 			"name":        role.Metadata.Name,
 			"labels":      role.Metadata.GetLabels(),
-			"annotations": role.Metadata.GetAnnotations(),
+			"annotations": annotations,
 		},
 	}
 }

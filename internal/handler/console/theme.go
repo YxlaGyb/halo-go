@@ -26,8 +26,10 @@ func ListThemes(c *gin.Context) {
 	var result []gin.H
 	for _, t := range themes {
 		settingName := ""
+		configMapName := ""
 		if settingsYaml, _ := t.LoadSettingsYaml(); settingsYaml != nil {
 			settingName = "theme-" + t.Metadata.Name + "-setting"
+			configMapName = "theme-" + t.Metadata.Name + "-json-config"
 		}
 
 		result = append(result, gin.H{
@@ -38,15 +40,16 @@ func ListThemes(c *gin.Context) {
 				"creationTimestamp": time.Now().Format(time.RFC3339),
 			},
 			"spec": gin.H{
-				"displayName": t.Metadata.Name,
-				"version":     t.Metadata.Version,
-				"description": t.Metadata.Description,
-				"logo":        t.Metadata.Preview,
+				"displayName":   t.Metadata.Name,
+				"version":       t.Metadata.Version,
+				"description":   t.Metadata.Description,
+				"logo":          t.Metadata.Preview,
 				"author": gin.H{
 					"name": t.Metadata.Author,
 				},
-				"requires":    ">=2.0.0",
-				"settingName": settingName,
+				"requires":      ">=2.0.0",
+				"settingName":   settingName,
+				"configMapName": configMapName,
 			},
 			"status": gin.H{
 				"isActive": t.IsActive(),
@@ -91,8 +94,10 @@ func GetTheme(c *gin.Context) {
 	}
 
 	settingName := ""
+	configMapName := ""
 	if settingsYaml, _ := t.LoadSettingsYaml(); settingsYaml != nil {
 		settingName = "theme-" + t.Metadata.Name + "-setting"
+		configMapName = "theme-" + t.Metadata.Name + "-json-config"
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -103,15 +108,16 @@ func GetTheme(c *gin.Context) {
 			"creationTimestamp": time.Now().Format(time.RFC3339),
 		},
 		"spec": gin.H{
-			"displayName": t.Metadata.Name,
-			"version":     t.Metadata.Version,
-			"description": t.Metadata.Description,
-			"logo":        t.Metadata.Preview,
+			"displayName":   t.Metadata.Name,
+			"version":       t.Metadata.Version,
+			"description":   t.Metadata.Description,
+			"logo":          t.Metadata.Preview,
 			"author": gin.H{
 				"name": t.Metadata.Author,
 			},
-			"requires":    ">=2.0.0",
-			"settingName": settingName,
+			"requires":      ">=2.0.0",
+			"settingName":   settingName,
+			"configMapName": configMapName,
 		},
 		"status": gin.H{
 			"isActive": t.IsActive(),
@@ -233,8 +239,10 @@ func GetActiveTheme(c *gin.Context) {
 	}
 
 	settingName := ""
+	configMapName := ""
 	if settingsYaml, _ := t.LoadSettingsYaml(); settingsYaml != nil {
 		settingName = "theme-" + t.Metadata.Name + "-setting"
+		configMapName = "theme-" + t.Metadata.Name + "-json-config"
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -254,7 +262,7 @@ func GetActiveTheme(c *gin.Context) {
 			"repo":          "",
 			"requires":      ">=2.0.0",
 			"settingName":   settingName,
-			"configMapName": "",
+			"configMapName": configMapName,
 		},
 	})
 }
@@ -287,6 +295,15 @@ func GetThemeSettings(c *gin.Context) {
 	if manager == nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "theme manager not initialized"})
 		return
+	}
+
+	if name == "-" {
+		t := manager.GetActiveTheme()
+		if t == nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "no active theme found"})
+			return
+		}
+		name = t.Metadata.Name
 	}
 
 	t, ok := manager.Get(name)
@@ -396,6 +413,15 @@ func GetThemeJsonConfig(c *gin.Context) {
 	if manager == nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "theme manager not initialized"})
 		return
+	}
+
+	if name == "-" {
+		t := manager.GetActiveTheme()
+		if t == nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "no active theme found"})
+			return
+		}
+		name = t.Metadata.Name
 	}
 
 	t, ok := manager.Get(name)

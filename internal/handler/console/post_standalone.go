@@ -16,6 +16,7 @@ func ListPosts(c *gin.Context) {
 	opts := resource.ListOptions{
 		Page:     shared.ParseIntQuery(c, "page", 1),
 		PageSize: shared.ParseIntQuery(c, "size", 10),
+		Labels:   shared.ParseLabelSelector(c.Query("labelSelector")),
 	}
 
 	gvk := resource.GroupVersionKind{
@@ -30,10 +31,10 @@ func ListPosts(c *gin.Context) {
 		return
 	}
 
-	items := make([]interface{}, len(exts))
-	for i, ext := range exts {
+	items := make([]interface{}, 0, len(exts))
+	for _, ext := range exts {
 		if post, ok := ext.(*content.Post); ok {
-			items[i] = convertPostToHaloFormat(*post)
+			items = append(items, convertToListedPost(*post))
 		}
 	}
 
@@ -41,6 +42,35 @@ func ListPosts(c *gin.Context) {
 		"items": items,
 		"total": len(items),
 	})
+}
+
+func convertToListedPost(post content.Post) map[string]interface{} {
+	return map[string]interface{}{
+		"post": map[string]interface{}{
+			"apiVersion": content.PostGroup + "/" + content.PostVersion,
+			"kind":       content.PostKind,
+			"metadata": map[string]interface{}{
+				"name":              post.Metadata.Name,
+				"creationTimestamp": post.Metadata.CreationTimestamp,
+				"labels":            post.Metadata.Labels,
+			},
+			"spec": map[string]interface{}{
+				"title":       post.Spec.Title,
+				"slug":        post.Spec.Slug,
+				"publish":     post.Spec.Publish,
+				"publishTime": post.Spec.PublishTime,
+				"pinned":      post.Spec.Pinned,
+				"categories":  post.Spec.Categories,
+				"tags":        post.Spec.Tags,
+				"excerpt":     post.Spec.Excerpt,
+			},
+		},
+		"categories":    []interface{}{},
+		"tags":          []interface{}{},
+		"contributors":  []interface{}{},
+		"owner":         nil,
+		"stats":         map[string]interface{}{"visit": 0, "upvote": 0, "comment": 0},
+	}
 }
 
 func CreatePost(c *gin.Context) {

@@ -19,5 +19,6 @@ func (r *SettingRouter) Register(engine *gin.Engine, deps *router.Dependencies) 
 	apiV1.Use(middleware.AuthMiddleware())
 	{
 		apiV1.GET("/settings/:name", console.GetSetting)
+		apiV1.PUT("/settings/:name", console.SaveSetting)
 	}
 }

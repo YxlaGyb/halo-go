@@ -30,6 +30,8 @@ type Post struct {
 	Spec                   PostSpec   `json:"spec"`
 	Status                 PostStatus `json:"status,omitempty"`
 	tplContent             string
+	tplWordCount           int
+	tplReadTime            int
 }
 
 func (p *Post) DeepCopy() resource.Extension {
@@ -242,4 +244,20 @@ func (p *Post) AddCondition(cond Condition) {
 	_ = p.GetStatusOrDefault()
 	cond.LastTransitionTime = time.Now()
 	p.Status.Conditions = append(p.Status.Conditions, cond)
+}
+
+func (p *Post) WordCount() int {
+	return p.tplWordCount
+}
+
+func (p *Post) SetWordCount(count int) {
+	p.tplWordCount = count
+}
+
+func (p *Post) ReadTime() int {
+	return p.tplReadTime
+}
+
+func (p *Post) SetReadTime(time int) {
+	p.tplReadTime = time
 }

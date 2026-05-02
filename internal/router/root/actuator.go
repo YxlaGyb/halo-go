@@ -21,24 +21,59 @@ func NewActuatorRouter() *ActuatorRouter {
 func (r *ActuatorRouter) Register(engine *gin.Engine, deps *router.Dependencies) {
 	engine.GET("/actuator/info", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
-			"app": gin.H{
-				"name":    "Openolah",
-				"version": "1.0.0",
+			"build": gin.H{
+				"artifact": "openolah",
+				"name":     "Openolah",
+				"time":     startTime.Format(time.RFC3339),
+				"version":  "1.0.0",
+				"group":    "run.halo.app",
+			},
+			"git": gin.H{
+				"branch": "main",
+				"commit": gin.H{
+					"id":   "unknown",
+					"time": startTime.Format(time.RFC3339),
+				},
 			},
 			"java": gin.H{
 				"version": runtime.Version(),
+				"vendor": gin.H{
+					"name":    "Go",
+					"version": runtime.Version(),
+				},
+				"runtime": gin.H{
+					"name":    "Go Runtime",
+					"version": runtime.Version(),
+				},
+				"jvm": gin.H{
+					"name":    "Go",
+					"vendor":  "Google",
+					"version": runtime.Version(),
+				},
 			},
 			"os": gin.H{
-				"name": runtime.GOOS,
-				"arch": runtime.GOARCH,
+				"name":    runtime.GOOS,
+				"version": runtime.GOOS,
+				"arch":    runtime.GOARCH,
+			},
+			"database": gin.H{
+				"name":    "SQLite",
+				"version": "3.x",
 			},
 		})
 	})
 
 	engine.GET("/actuator/startup", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
-			"startupDate": startTime.Format(time.RFC3339),
-			"uptime":      time.Since(startTime).String(),
+			"springBootVersion": "2.0.0",
+			"timeline": gin.H{
+				"startTime": startTime.Format(time.RFC3339),
+				"events":    []gin.H{},
+			},
 		})
+	})
+
+	engine.GET("/actuator/logfile", func(c *gin.Context) {
+		c.String(http.StatusOK, "Log file not available in development mode.")
 	})
 }

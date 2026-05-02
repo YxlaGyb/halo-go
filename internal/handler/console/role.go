@@ -142,11 +142,18 @@ func (h *RoleHandler) DeleteRole(c *gin.Context) {
 }
 
 func convertRoleToHaloFormat(role security.Role) map[string]interface{} {
+	annotations := role.Metadata.GetAnnotations()
+	if _, ok := annotations["rbac.authorization.halo.run/display-name"]; !ok {
+		if role.Spec.DisplayName != "" {
+			annotations["rbac.authorization.halo.run/display-name"] = role.Spec.DisplayName
+		}
+	}
+
 	metadata := map[string]interface{}{
 		"name":              role.Metadata.Name,
 		"creationTimestamp": role.Metadata.CreationTimestamp,
 		"labels":            role.Metadata.GetLabels(),
-		"annotations":       role.Metadata.GetAnnotations(),
+		"annotations":       annotations,
 	}
 
 	return map[string]interface{}{

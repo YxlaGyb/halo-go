@@ -67,11 +67,7 @@ func (tr *ThemeRouter) handlePost(c *gin.Context) {
 	site := tr.loadSiteData(c.Request.Context())
 
 	contentText := post.Content()
-	wordCount := len(contentText) / 3
-	readTime := wordCount / 200
-	if readTime < 1 {
-		readTime = 1
-	}
+	wordCount, readTime := calculateWordCountAndReadTime(contentText)
 
 	stats := tr.getPostStats(post.Metadata.Name)
 

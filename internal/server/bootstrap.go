@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"time"
 
@@ -23,31 +22,11 @@ import (
 	routerSetup "openolah/internal/router/setup"
 	"openolah/internal/router/uc"
 	"openolah/internal/router/ui"
-	"openolah/internal/setup"
+	appSetup "openolah/internal/setup"
 	"openolah/internal/stats"
 	"openolah/internal/theme"
 	themeRouter "openolah/internal/theme/router"
 )
-
-func Bootstrap(r *gin.Engine, db *gorm.DB) error {
-	if err := initDirectories(); err != nil {
-		return err
-	}
-
-	if err := db.AutoMigrate(&resource.ExtensionStoreRecord{}); err != nil {
-		return fmt.Errorf("auto migrate extension store: %w", err)
-	}
-
-	deps := initServices(db, r)
-	registry := router.NewRegistry(r, deps)
-
-	registerAllRoutes(registry, db)
-
-	tr := themeRouter.NewThemeRouter(r, deps.ThemeManager, deps.TemplateEngine, deps.ExtClient, db)
-	tr.RegisterRoutes()
-
-	return nil
-}
 
 func initDirectories() error {
 	dirs := []string{
@@ -57,9 +36,29 @@ func initDirectories() error {
 	}
 	for _, dir := range dirs {
 		if err := os.MkdirAll(dir, 0755); err != nil {
-			return fmt.Errorf("create directory %s: %w", dir, err)
+			return err
 		}
 	}
+	return nil
+}
+
+func Bootstrap(engine *gin.Engine, db *gorm.DB) error {
+	if err := initDirectories(); err != nil {
+		return err
+	}
+
+	if err := db.AutoMigrate(&resource.ExtensionStoreRecord{}); err != nil {
+		return err
+	}
+
+	deps := initServices(db, engine)
+	registry := router.NewRegistry(engine, deps)
+
+	registerAllRoutes(registry, db)
+
+	tr := themeRouter.NewThemeRouter(engine, deps.ThemeManager, deps.TemplateEngine, deps.ExtClient, db)
+	tr.RegisterRoutes()
+
 	return nil
 }
 
@@ -74,7 +73,7 @@ func initServices(db *gorm.DB, r *gin.Engine) *router.Dependencies {
 
 	handlerConsole.SetStatsService(stats.NewStatsService(db, extClient))
 
-	setup.InitDB(db)
+	appSetup.InitDB(db)
 	handlerConsole.InitBackupServices()
 	handlerConsole.InitPluginSystem(DefaultPluginDir, r)
 
@@ -83,7 +82,6 @@ func initServices(db *gorm.DB, r *gin.Engine) *router.Dependencies {
 	resourceCache := theme.InitResourceCache(DefaultThemeDir, 64<<20, 10*time.Minute)
 
 	if themeManager != nil && themeManager.GetActiveTheme() == nil {
-		// Try to load active theme from ConfigMap
 		activeThemeName := ""
 		cm := &settings.ConfigMap{}
 		ctx := context.Background()
@@ -93,7 +91,6 @@ func initServices(db *gorm.DB, r *gin.Engine) *router.Dependencies {
 			}
 		}
 
-		// If no saved theme or saved theme not found, use the first available theme
 		if activeThemeName == "" {
 			themes := themeManager.List()
 			if len(themes) > 0 {
@@ -101,7 +98,6 @@ func initServices(db *gorm.DB, r *gin.Engine) *router.Dependencies {
 			}
 		}
 
-		// Activate the theme
 		if activeThemeName != "" {
 			if err := themeManager.SetActiveTheme(activeThemeName); err == nil {
 				if resourceCache != nil {

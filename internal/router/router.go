@@ -65,6 +65,11 @@ var (
 		Version: "v1alpha1",
 	}
 
+	GroupVersionConsoleAPI = GroupVersion{
+		Group:   "console.api.halo.run",
+		Version: "v1alpha1",
+	}
+
 	GroupVersionContent = GroupVersion{
 		Group:   "content.halo.run",
 		Version: "v1alpha1",

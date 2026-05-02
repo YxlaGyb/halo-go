@@ -103,7 +103,7 @@ func (s *PostgresExtensionStore) Count(ctx context.Context, gvk GroupVersionKind
 
 	if len(opts.Labels) > 0 {
 		for k, v := range opts.Labels {
-			query = query.Where("data->'metadata'->'labels'->>? = ?", k, v)
+			query = query.Where("json_extract(json_extract(data, '$.metadata.labels'), '$.\""+k+"\"') = ?", v)
 		}
 	}
 
@@ -121,7 +121,7 @@ func (s *PostgresExtensionStore) List(ctx context.Context, gvk GroupVersionKind,
 
 	if len(opts.Labels) > 0 {
 		for k, v := range opts.Labels {
-			query = query.Where("data->'metadata'->'labels'->>? = ?", k, v)
+			query = query.Where("json_extract(json_extract(data, '$.metadata.labels'), '$.\""+k+"\"') = ?", v)
 		}
 	}
 
