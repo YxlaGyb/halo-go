@@ -7,9 +7,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog/log"
 
 	"openolah/internal/extension/content"
 	"openolah/internal/extension/resource"
+	"openolah/internal/search"
 )
 
 type PostService interface {
@@ -49,20 +51,22 @@ type SnapshotInfo struct {
 }
 
 type postService struct {
-	client      resource.ExtensionClient
-	snapService SnapshotService
-	catService  CategoryService
-	tagService  TagService
-	userService UserService
+	client       resource.ExtensionClient
+	snapService  SnapshotService
+	catService   CategoryService
+	tagService   TagService
+	userService  UserService
+	searchEngine search.SearchEngine
 }
 
-func NewPostService(client resource.ExtensionClient) PostService {
+func NewPostService(client resource.ExtensionClient, searchEngine search.SearchEngine) PostService {
 	return &postService{
-		client:      client,
-		snapService: NewSnapshotService(client),
-		catService:  NewCategoryService(client),
-		tagService:  NewTagService(client),
-		userService: NewUserService(client),
+		client:       client,
+		snapService:  NewSnapshotService(client),
+		catService:   NewCategoryService(client),
+		tagService:   NewTagService(client),
+		userService:  NewUserService(client),
+		searchEngine: searchEngine,
 	}
 }
 
@@ -71,7 +75,7 @@ func (s *postService) CreatePost(ctx context.Context, post *content.Post) error 
 }
 
 func (s *postService) GetPost(ctx context.Context, name string) (*content.Post, error) {
-	post := &content.Post{}
+	post := content.NewPost(name)
 	err := s.client.Get(ctx, name, post)
 	if err != nil {
 		return nil, err
@@ -157,7 +161,12 @@ func (s *postService) DeletePost(ctx context.Context, name string) error {
 		Version: content.PostVersion,
 		Kind:    content.PostKind,
 	}
-	return s.client.Delete(ctx, name, gvk)
+	err := s.client.Delete(ctx, name, gvk)
+	if err != nil {
+		return err
+	}
+	s.deletePostIndexAsync(name)
+	return nil
 }
 
 func (s *postService) PublishPost(ctx context.Context, name string) (*content.Post, error) {
@@ -171,9 +180,26 @@ func (s *postService) PublishPost(ctx context.Context, name string) (*content.Po
 	post.Spec.PublishTime = &now
 	post.SetPublished(true)
 
+	// Set permalink
+	if post.Status.Permalink == "" {
+		post.Status.Permalink = fmt.Sprintf("/post/%s", post.Spec.Slug)
+	}
+
+	// Set excerpt if auto-generate is enabled
+	if post.Spec.Excerpt.AutoGenerate && post.Status.Excerpt == "" {
+		excerpt := s.generateExcerpt(ctx, post)
+		if excerpt != "" {
+			post.Status.Excerpt = excerpt
+		}
+	}
+
+	// Set phase
+	post.Status.Phase = string(content.PostPhasePublished)
+
 	if err := s.client.Update(ctx, post); err != nil {
 		return nil, err
 	}
+	s.indexPostAsync(post)
 	return post, nil
 }
 
@@ -189,6 +215,7 @@ func (s *postService) UnpublishPost(ctx context.Context, name string) (*content.
 	if err := s.client.Update(ctx, post); err != nil {
 		return nil, err
 	}
+	s.indexPostAsync(post)
 	return post, nil
 }
 
@@ -204,6 +231,7 @@ func (s *postService) RecyclePost(ctx context.Context, name string) (*content.Po
 	if err := s.client.Update(ctx, post); err != nil {
 		return nil, err
 	}
+	s.indexPostAsync(post)
 	return post, nil
 }
 
@@ -525,4 +553,89 @@ func MatchPostFieldSelectors(post content.Post, selectors []PostFieldSelector) b
 		}
 	}
 	return true
+}
+
+func (s *postService) indexPostAsync(post *content.Post) {
+	if s.searchEngine == nil || !s.searchEngine.Available() {
+		return
+	}
+	go func() {
+		contentStr := ""
+		if post.Spec.ReleaseSnapshot != "" {
+			snap, err := s.snapService.GetSnapshot(context.Background(), post.Spec.ReleaseSnapshot)
+			if err == nil {
+				contentStr = snap.Spec.Content
+			}
+		}
+		doc := search.ConvertPostToDocument(post, contentStr)
+		if err := s.searchEngine.AddOrUpdate([]*search.Document{doc}); err != nil {
+			log.Error().Err(err).Str("postName", post.Metadata.Name).Msg("Failed to index post")
+		} else {
+			log.Debug().Str("postName", post.Metadata.Name).Msg("Post indexed successfully")
+		}
+	}()
+}
+
+func (s *postService) deletePostIndexAsync(postName string) {
+	if s.searchEngine == nil || !s.searchEngine.Available() {
+		return
+	}
+	go func() {
+		docID := search.DocumentTypePost + "-" + postName
+		if err := s.searchEngine.Delete([]string{docID}); err != nil {
+			log.Error().Err(err).Str("postName", postName).Msg("Failed to delete post index")
+		} else {
+			log.Debug().Str("postName", postName).Msg("Post index deleted successfully")
+		}
+	}()
+}
+
+func (s *postService) generateExcerpt(ctx context.Context, post *content.Post) string {
+	if post.Spec.ReleaseSnapshot == "" {
+		return ""
+	}
+
+	snap, err := s.snapService.GetSnapshot(ctx, post.Spec.ReleaseSnapshot)
+	if err != nil {
+		return ""
+	}
+
+	contentStr := snap.Spec.Content
+	if contentStr == "" {
+		return ""
+	}
+
+	// Remove HTML tags
+	text := stripHTMLTags(contentStr)
+
+	// Trim whitespace
+	text = strings.TrimSpace(text)
+
+	// Limit to 150 characters
+	if len(text) > 150 {
+		text = text[:150] + "..."
+	}
+
+	return text
+}
+
+func stripHTMLTags(html string) string {
+	var result strings.Builder
+	inTag := false
+
+	for _, r := range html {
+		if r == '<' {
+			inTag = true
+			continue
+		}
+		if r == '>' {
+			inTag = false
+			continue
+		}
+		if !inTag {
+			result.WriteRune(r)
+		}
+	}
+
+	return result.String()
 }

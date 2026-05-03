@@ -11,6 +11,7 @@ import (
 	"openolah/internal/extension/resource"
 	"openolah/internal/extension/scheme"
 	"openolah/internal/repository"
+	"openolah/internal/search"
 	"openolah/internal/service"
 	"openolah/pkg/config"
 	"openolah/pkg/db"
@@ -27,6 +28,7 @@ var ProviderSet = wire.NewSet(
 	repository.NewPostRepository,
 	service.NewPostService,
 	controller.NewPostController,
+	NewSearchEngine,
 )
 
 type App struct {
@@ -34,14 +36,16 @@ type App struct {
 	DB             *gorm.DB
 	Logger         *zap.Logger
 	PostController *controller.PostController
+	SearchEngine   search.SearchEngine
 }
 
-func NewApp(cfg *config.Config, database *gorm.DB, log *zap.Logger, postController *controller.PostController) *App {
+func NewApp(cfg *config.Config, database *gorm.DB, log *zap.Logger, postController *controller.PostController, searchEngine search.SearchEngine) *App {
 	return &App{
 		Config:         cfg,
 		DB:             database,
 		Logger:         log,
 		PostController: postController,
+		SearchEngine:   searchEngine,
 	}
 }
 
@@ -55,6 +59,14 @@ func NewExtensionStore(db *gorm.DB, schemeMgr *resource.SchemeManager) resource.
 
 func NewExtensionClient(store resource.ExtensionStore, schemeMgr *resource.SchemeManager) resource.ExtensionClient {
 	return resource.NewExtensionClient(store, schemeMgr)
+}
+
+func NewSearchEngine() search.SearchEngine {
+	engine, err := search.NewTantivySearchEngine("./data")
+	if err != nil {
+		panic(err)
+	}
+	return engine
 }
 
 func InitializeApp() (*App, error) {

@@ -64,7 +64,7 @@ func (s *userService) CreateUser(ctx context.Context, username, email, password,
 }
 
 func (s *userService) GetUser(ctx context.Context, name string) (*security.User, error) {
-	user := &security.User{}
+	user := security.NewUser(name)
 	if err := s.client.Get(ctx, name, user); err != nil {
 		return nil, err
 	}

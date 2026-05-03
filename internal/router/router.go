@@ -5,6 +5,7 @@ import (
 	"gorm.io/gorm"
 
 	"openolah/internal/extension/resource"
+	"openolah/internal/search"
 	"openolah/internal/stats"
 	"openolah/internal/theme"
 )
@@ -21,6 +22,7 @@ type Dependencies struct {
 	TemplateEngine  *theme.TemplateEngine
 	ResourceCache   *theme.ResourceCache
 	Config          *Config
+	SearchEngine    search.SearchEngine
 }
 
 type Config struct {
@@ -112,6 +114,11 @@ var (
 
 	GroupVersionAPI = GroupVersion{
 		Group:   "api.halo.run",
+		Version: "v1alpha1",
+	}
+
+	GroupVersionPlugin = GroupVersion{
+		Group:   "plugin.halo.run",
 		Version: "v1alpha1",
 	}
 )

@@ -20,7 +20,7 @@ func (r *PreviewRouter) Register(engine *gin.Engine, deps *router.Dependencies) 
 	engine.GET("/preview/posts/:name", func(c *gin.Context) {
 		name := c.Param("name")
 
-		post := &content.Post{}
+		post := content.NewPost(name)
 		if err := deps.ExtClient.Get(context.Background(), name, post); err != nil {
 			c.String(http.StatusNotFound, "Post not found")
 			return
@@ -39,7 +39,7 @@ func (r *PreviewRouter) Register(engine *gin.Engine, deps *router.Dependencies) 
 	engine.GET("/preview/singlepages/:name", func(c *gin.Context) {
 		name := c.Param("name")
 
-		page := &content.SinglePage{}
+		page := content.NewSinglePage(name)
 		if err := deps.ExtClient.Get(context.Background(), name, page); err != nil {
 			c.String(http.StatusNotFound, "SinglePage not found")
 			return

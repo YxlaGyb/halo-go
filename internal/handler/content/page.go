@@ -306,6 +306,9 @@ func (c *PageController) UpdatePage(ctx *gin.Context) {
 	}
 
 	if metadata, ok := body["metadata"].(map[string]interface{}); ok {
+		if version, ok := metadata["version"].(float64); ok {
+			page.Metadata.Version = int64(version)
+		}
 		if labels, ok := metadata["labels"].(map[string]interface{}); ok {
 			for k, v := range labels {
 				if vs, ok := v.(string); ok {
@@ -460,6 +463,7 @@ func convertPageToHaloFormat(page content.SinglePage) map[string]interface{} {
 		"kind":       content.SinglePageKind,
 		"metadata": map[string]interface{}{
 			"name":              page.Metadata.Name,
+			"version":           page.Metadata.Version,
 			"creationTimestamp": page.Metadata.CreationTimestamp,
 			"labels":            page.Metadata.Labels,
 			"annotations":       page.Metadata.Annotations,

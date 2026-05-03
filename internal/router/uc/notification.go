@@ -20,5 +20,7 @@ func (r *NotificationRouter) Register(engine *gin.Engine, deps *router.Dependenc
 	{
 		notification.GET("/userspaces/:username/notifications", console.ListUserNotifications)
 		notification.PUT("/userspaces/:username/notifications/:name", console.MarkNotificationAsRead)
+		notification.GET("/userspaces/:username/notification-preferences", console.ListNotificationPreferences)
+		notification.POST("/userspaces/:username/notification-preferences", console.SaveNotificationPreferences)
 	}
 }

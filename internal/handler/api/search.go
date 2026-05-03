@@ -3,15 +3,15 @@ package api
 import (
 	"context"
 	"net/http"
-	"regexp"
-	"sort"
 	"strings"
-	"unicode/utf8"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rs/zerolog/log"
 
-	"openolah/internal/extension/content"
 	"openolah/internal/extension/resource"
+	"openolah/internal/search"
+	"openolah/internal/service"
 )
 
 type SearchRequest struct {
@@ -31,184 +31,167 @@ type SearchResult struct {
 	Hits []SearchHit `json:"hits"`
 }
 
-type searchResult struct {
-	post           *content.Post
-	titleScore     int
-	contentScore   int
-	excerptScore   int
-	articleContent string
-	excerpt        string
-}
-
-var htmlTagRegex = regexp.MustCompile(`<[^>]*>`)
-var codeBlockRegex = regexp.MustCompile(`(?s)<pre[^>]*>.*?</pre>`)
-var inlineCodeRegex = regexp.MustCompile("`[^`]+`")
-
-func stripHTMLTags(html string) string {
-	text := codeBlockRegex.ReplaceAllString(html, " ")
-	text = inlineCodeRegex.ReplaceAllString(text, " ")
-	text = htmlTagRegex.ReplaceAllString(text, " ")
-	return text
-}
-
-func normalizeSpaces(text string) string {
-	return strings.Join(strings.Fields(text), " ")
-}
-
-func SearchPosts(c *gin.Context, client resource.ExtensionClient) {
+func SearchPosts(c *gin.Context, engine search.SearchEngine) {
 	var req SearchRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
+		log.Error().Err(err).Msg("Failed to bind search request")
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if req.Limit <= 0 {
-		req.Limit = 10
-	}
-
-	keyword := strings.ToLower(strings.TrimSpace(req.Keyword))
+	keyword := strings.TrimSpace(req.Keyword)
 	if keyword == "" {
 		c.JSON(http.StatusOK, SearchResult{Hits: []SearchHit{}})
 		return
 	}
 
-	if utf8.RuneCountInString(keyword) < 2 {
+	if engine == nil {
+		log.Warn().Msg("Search engine is nil")
 		c.JSON(http.StatusOK, SearchResult{Hits: []SearchHit{}})
 		return
 	}
 
-	postGVK := resource.GroupVersionKind{
-		Group:   content.PostGroup,
-		Version: content.PostVersion,
-		Kind:    content.PostKind,
+	if !engine.Available() {
+		log.Warn().Msg("Search engine is not available")
+		c.JSON(http.StatusOK, SearchResult{Hits: []SearchHit{}})
+		return
 	}
 
-	opts := resource.ListOptions{
-		Labels: map[string]string{
-			content.PostLabelPublished: "true",
-		},
-	}
+	opt := search.NewSearchOption(keyword)
+	opt = opt.WithLimit(req.Limit)
+	opt = opt.WithHighlight(req.HighlightPreTag, req.HighlightPostTag)
+	opt = opt.WithFilterPublished(true)
 
-	extensions, err := client.List(context.Background(), postGVK, opts)
+	result, err := engine.Search(opt)
 	if err != nil {
+		log.Error().Err(err).Str("keyword", keyword).Msg("Search failed")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	keywords := strings.Fields(keyword)
-	var results []searchResult
-
-	for _, ext := range extensions {
-		if post, ok := ext.(*content.Post); ok {
-			var articleContent string
-			if post.Spec.HeadSnapshot != "" {
-				snapshot := content.NewSnapshot(post.Spec.HeadSnapshot)
-				if err := client.Get(context.Background(), post.Spec.HeadSnapshot, snapshot); err == nil {
-					articleContent = snapshot.Spec.Content
-				}
-			}
-			if articleContent == "" && post.Spec.ReleaseSnapshot != "" {
-				snapshot := content.NewSnapshot(post.Spec.ReleaseSnapshot)
-				if err := client.Get(context.Background(), post.Spec.ReleaseSnapshot, snapshot); err == nil {
-					articleContent = snapshot.Spec.Content
-				}
-			}
-
-			excerpt := post.Status.Excerpt
-			if excerpt == "" {
-				excerpt = post.Spec.Excerpt.Raw
-			}
-
-			titleLower := strings.ToLower(post.Spec.Title)
-			plainContent := normalizeSpaces(stripHTMLTags(articleContent))
-			contentLower := strings.ToLower(plainContent)
-			excerptLower := strings.ToLower(excerpt)
-
-			var titleScore, contentScore, excerptScore int
-			for _, kw := range keywords {
-				titleScore += strings.Count(titleLower, kw) * 10
-				contentScore += strings.Count(contentLower, kw)
-				excerptScore += strings.Count(excerptLower, kw) * 5
-			}
-
-			if titleScore > 0 || contentScore > 0 || excerptScore > 0 {
-				results = append(results, searchResult{
-					post:           post,
-					titleScore:     titleScore,
-					contentScore:   contentScore,
-					excerptScore:   excerptScore,
-					articleContent: plainContent,
-					excerpt:        excerpt,
-				})
-			}
-		}
-	}
-
-	sort.Slice(results, func(i, j int) bool {
-		scoreI := results[i].titleScore + results[i].contentScore + results[i].excerptScore
-		scoreJ := results[j].titleScore + results[j].contentScore + results[j].excerptScore
-		if scoreI != scoreJ {
-			return scoreI > scoreJ
-		}
-		return results[i].titleScore > results[j].titleScore
-	})
-
-	hits := make([]SearchHit, 0, req.Limit)
-	for i, r := range results {
-		if i >= req.Limit {
-			break
-		}
-
-		description := r.excerpt
-		if description == "" && len(r.articleContent) > 150 {
-			description = r.articleContent[:150] + "..."
-		}
-
-		highlightedTitle := highlightKeywords(r.post.Spec.Title, keywords, req.HighlightPreTag, req.HighlightPostTag)
-		highlightedDesc := highlightKeywords(description, keywords, req.HighlightPreTag, req.HighlightPostTag)
-
+	hits := make([]SearchHit, 0, len(result.Hits))
+	for _, h := range result.Hits {
 		hits = append(hits, SearchHit{
-			Title:       highlightedTitle,
-			Description: highlightedDesc,
-			Permalink:   "/post/" + r.post.Spec.Slug,
+			Title:       h.Title,
+			Description: h.Description,
+			Permalink:   h.Permalink,
 		})
 	}
 
 	c.JSON(http.StatusOK, SearchResult{Hits: hits})
 }
 
-func highlightKeywords(text string, keywords []string, preTag, postTag string) string {
-	if len(keywords) == 0 {
-		return text
+func RebuildIndices(c *gin.Context, engine search.SearchEngine, extClient resource.ExtensionClient) {
+	if engine == nil {
+		log.Warn().Msg("Search engine is nil")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "search engine unavailable"})
+		return
 	}
-	result := text
-	for _, kw := range keywords {
-		result = highlightKeyword(result, kw, preTag, postTag)
+
+	if !engine.Available() {
+		log.Warn().Msg("Search engine is not available")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "search engine unavailable"})
+		return
 	}
-	return result
+
+	log.Info().Msg("Received index rebuild request")
+
+	c.Status(http.StatusAccepted)
+
+	go rebuildIndicesAsync(engine, extClient)
 }
 
-func highlightKeyword(text, keyword, preTag, postTag string) string {
-	if keyword == "" {
-		return text
-	}
-	lowerText := strings.ToLower(text)
-	lowerKeyword := strings.ToLower(keyword)
+func rebuildIndicesAsync(engine search.SearchEngine, extClient resource.ExtensionClient) {
+	start := time.Now()
+	log.Info().Msg("Starting index rebuild")
 
-	var result strings.Builder
-	lastIndex := 0
-	for {
-		index := strings.Index(lowerText[lastIndex:], lowerKeyword)
-		if index == -1 {
-			result.WriteString(text[lastIndex:])
-			break
-		}
-		index += lastIndex
-		result.WriteString(text[lastIndex:index])
-		result.WriteString(preTag)
-		result.WriteString(text[index : index+len(keyword)])
-		result.WriteString(postTag)
-		lastIndex = index + len(keyword)
+	if err := engine.DeleteAll(); err != nil {
+		log.Error().Err(err).Msg("Failed to delete all indices")
+		return
 	}
-	return result.String()
+	log.Info().Msg("Cleared all existing indices")
+
+	ctx := context.Background()
+	postService := service.NewPostService(extClient, nil)
+	pageService := service.NewPageService(extClient, nil)
+	snapService := service.NewSnapshotService(extClient)
+
+	postCount, pageCount := 0, 0
+
+	opts := resource.ListOptions{
+		Page:     1,
+		PageSize: 1000,
+	}
+	posts, _, err := postService.ListPosts(ctx, opts)
+	if err != nil {
+		log.Error().Err(err).Msg("Failed to list posts for indexing")
+	} else {
+		var docs []*search.Document
+		for _, post := range posts {
+			if !post.IsPublished() || post.IsRecycled() {
+				continue
+			}
+			contentStr := ""
+			snapshotName := post.Spec.ReleaseSnapshot
+			if snapshotName == "" {
+				snapshotName = post.Spec.HeadSnapshot
+			}
+			if snapshotName != "" {
+				snap, err := snapService.GetSnapshot(ctx, snapshotName)
+				if err == nil {
+					contentStr = snap.Spec.Content
+				}
+			}
+			doc := search.ConvertPostToDocument(&post, contentStr)
+			docs = append(docs, doc)
+		}
+		if len(docs) > 0 {
+			if err := engine.AddOrUpdate(docs); err != nil {
+				log.Error().Err(err).Msg("Failed to index posts")
+			} else {
+				postCount = len(docs)
+				log.Info().Int("count", postCount).Msg("Indexed posts")
+			}
+		}
+	}
+
+	pages, err := pageService.ListPages(ctx, opts)
+	if err != nil {
+		log.Error().Err(err).Msg("Failed to list pages for indexing")
+	} else {
+		var docs []*search.Document
+		for _, page := range pages {
+			if !page.IsPublished() || page.IsDeleted() {
+				continue
+			}
+			contentStr := ""
+			snapshotName := page.Spec.ReleaseSnapshot
+			if snapshotName == "" {
+				snapshotName = page.Spec.HeadSnapshot
+			}
+			if snapshotName != "" {
+				snap, err := snapService.GetSnapshot(ctx, snapshotName)
+				if err == nil {
+					contentStr = snap.Spec.Content
+				}
+			}
+			doc := search.ConvertSinglePageToDocument(&page, contentStr)
+			docs = append(docs, doc)
+		}
+		if len(docs) > 0 {
+			if err := engine.AddOrUpdate(docs); err != nil {
+				log.Error().Err(err).Msg("Failed to index pages")
+			} else {
+				pageCount = len(docs)
+				log.Info().Int("count", pageCount).Msg("Indexed pages")
+			}
+		}
+	}
+
+	elapsed := time.Since(start)
+	log.Info().
+		Int("posts", postCount).
+		Int("pages", pageCount).
+		Dur("elapsed", elapsed).
+		Msg("Index rebuild completed")
 }

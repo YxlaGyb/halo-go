@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"openolah/internal/di"
+	"openolah/internal/handler/console"
 	"openolah/internal/middleware"
 	appserver "openolah/internal/server"
 	"go.uber.org/zap"
@@ -33,7 +34,10 @@ func main() {
 	r.Use(middleware.Logger(app.Logger, app.Config))
 	r.Use(middleware.Recovery(app.Logger))
 
-	if err := appserver.Bootstrap(r, app.DB); err != nil {
+	// 设置全局DB变量供handler使用
+	console.SetDB(app.DB)
+
+	if err := appserver.Bootstrap(r, app.DB, app.SearchEngine); err != nil {
 		log.Fatalf("Failed to bootstrap runtime services: %v", err)
 	}
 

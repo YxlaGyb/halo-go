@@ -22,6 +22,7 @@ type PageData struct {
 	ReadTime        int
 	Stats           PostStatsView
 	ArchivePosts    map[int][]*content.Post
+	ArchiveYears    []int
 	TagNameMap      map[string]string
 }
 

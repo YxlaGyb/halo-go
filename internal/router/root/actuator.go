@@ -2,6 +2,7 @@ package root
 
 import (
 	"net/http"
+	"os"
 	"runtime"
 	"time"
 
@@ -75,5 +76,15 @@ func (r *ActuatorRouter) Register(engine *gin.Engine, deps *router.Dependencies)
 
 	engine.GET("/actuator/logfile", func(c *gin.Context) {
 		c.String(http.StatusOK, "Log file not available in development mode.")
+	})
+
+	engine.POST("/actuator/restart", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{
+			"message": "Restarting...",
+		})
+		go func() {
+			time.Sleep(100 * time.Millisecond)
+			os.Exit(0)
+		}()
 	})
 }

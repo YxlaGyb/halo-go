@@ -23,3 +23,19 @@ func ListUserNotifications(c *gin.Context) {
 func MarkNotificationAsRead(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
+
+func ListNotificationPreferences(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{
+		"reasonTypes": []interface{}{},
+		"notifiers":   []interface{}{},
+		"stateMatrix": [][]bool{},
+	})
+}
+
+func SaveNotificationPreferences(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{
+		"reasonTypes": []interface{}{},
+		"notifiers":   []interface{}{},
+		"stateMatrix": [][]bool{},
+	})
+}

@@ -24,6 +24,7 @@ import (
 	"openolah/internal/router/ui"
 	appSetup "openolah/internal/setup"
 	"openolah/internal/stats"
+	"openolah/internal/search"
 	"openolah/internal/theme"
 	themeRouter "openolah/internal/theme/router"
 )
@@ -42,7 +43,7 @@ func initDirectories() error {
 	return nil
 }
 
-func Bootstrap(engine *gin.Engine, db *gorm.DB) error {
+func Bootstrap(engine *gin.Engine, db *gorm.DB, searchEngine search.SearchEngine) error {
 	if err := initDirectories(); err != nil {
 		return err
 	}
@@ -51,7 +52,7 @@ func Bootstrap(engine *gin.Engine, db *gorm.DB) error {
 		return err
 	}
 
-	deps := initServices(db, engine)
+	deps := initServices(db, engine, searchEngine)
 	registry := router.NewRegistry(engine, deps)
 
 	registerAllRoutes(registry, db)
@@ -62,19 +63,19 @@ func Bootstrap(engine *gin.Engine, db *gorm.DB) error {
 	return nil
 }
 
-func initServices(db *gorm.DB, r *gin.Engine) *router.Dependencies {
+func initServices(db *gorm.DB, r *gin.Engine, searchEngine search.SearchEngine) *router.Dependencies {
 	handlerConsole.SetDB(db)
 
 	schemeMgr := scheme.NewDefaultSchemeManager()
 	extStore := resource.NewPostgresExtensionStore(db, schemeMgr)
 	extClient := resource.NewExtensionClient(extStore, schemeMgr)
 	handlerConsole.SetExtensionClient(extClient)
-	handlerConsole.SetBackupClient(extClient)
 
 	handlerConsole.SetStatsService(stats.NewStatsService(db, extClient))
+	handlerConsole.SetSearchEngine(searchEngine)
 
 	appSetup.InitDB(db)
-	handlerConsole.InitBackupServices()
+	handlerConsole.InitBackupServices(db, extClient, DefaultDataDir, DefaultDataDir+"/backups")
 	handlerConsole.InitPluginSystem(DefaultPluginDir, r)
 
 	themeManager := theme.InitThemeManager(DefaultThemeDir)
@@ -123,6 +124,7 @@ func initServices(db *gorm.DB, r *gin.Engine) *router.Dependencies {
 		TemplateEngine: templateEngine,
 		ResourceCache:  resourceCache,
 		Config:         cfg,
+		SearchEngine:   searchEngine,
 	}
 }
 
@@ -131,6 +133,7 @@ func registerAllRoutes(registry *router.Registry, db *gorm.DB) {
 		api.NewAPIRouter(),
 		api.NewAuthProviderRouter(),
 		api.NewSearchRouter(),
+		api.NewPluginRouter(),
 		root.NewPreviewRouter(),
 		root.NewActuatorRouter(),
 		routerSetup.NewSetupRouter(db),
@@ -150,7 +153,6 @@ func registerAllRoutes(registry *router.Registry, db *gorm.DB) {
 		console.NewPluginRouter(),
 		console.NewThemeRouter(),
 		console.NewAttachmentRouter(),
-		console.NewBackupRouter(),
 		console.NewSettingRouter(),
 		console.NewCommentRouter(),
 		console.NewAuthProviderRouter(),
@@ -176,6 +178,8 @@ func registerAllRoutes(registry *router.Registry, db *gorm.DB) {
 		uc.NewNotificationRouter(),
 		uc.NewStorageRouter(),
 		uc.NewSettingRouter(),
+		uc.NewSecurityRouter(),
+		uc.NewPostRouter(),
 	)
 
 	registry.Register(

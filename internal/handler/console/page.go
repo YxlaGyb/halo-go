@@ -226,38 +226,48 @@ func (c *PageController) CreatePage(ctx *gin.Context) {
 		return
 	}
 
-	if req.Content != nil && req.Content.Content != "" {
-		snapName := fmt.Sprintf("snap-%d", time.Now().UnixNano())
-		snap := content.NewSnapshot(snapName)
-		snap.Spec = content.SnapshotSpec{
-			SubjectRef: content.Ref{
-				Group:   content.SinglePageGroup,
-				Version: content.SinglePageVersion,
-				Kind:    content.SinglePageKind,
-				Name:    name,
-			},
-			RawType:     req.Content.RawType,
-			RawContent:  req.Content.Raw,
-			Content:     req.Content.Content,
-			Owner:       fmt.Sprintf("%v", username),
+	rawContent := ""
+	rawType := "HTML"
+	pageContent := ""
+	if req.Content != nil {
+		rawContent = req.Content.Raw
+		rawType = req.Content.RawType
+		if rawType == "" {
+			rawType = "HTML"
 		}
+		pageContent = req.Content.Content
+	}
 
-		if err := c.client.Create(ctx.Request.Context(), snap); err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create snapshot"})
-			return
-		}
+	snapName := uuid.New().String()
+	snap := content.NewSnapshot(snapName)
+	snap.Spec = content.SnapshotSpec{
+		SubjectRef: content.Ref{
+			Group:   content.SinglePageGroup,
+			Version: content.SinglePageVersion,
+			Kind:    content.SinglePageKind,
+			Name:    name,
+		},
+		RawType:     rawType,
+		RawContent:  rawContent,
+		Content:     pageContent,
+		Owner:       fmt.Sprintf("%v", username),
+	}
 
-		page.Spec.HeadSnapshot = snapName
-		page.Spec.BaseSnapshot = snapName
+	if err := c.client.Create(ctx.Request.Context(), snap); err != nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create snapshot"})
+		return
+	}
 
-		if publish {
-			page.Spec.ReleaseSnapshot = snapName
-		}
+	page.Spec.HeadSnapshot = snapName
+	page.Spec.BaseSnapshot = snapName
 
-		if err := c.pageService.UpdatePage(ctx.Request.Context(), page); err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update page with snapshot"})
-			return
-		}
+	if publish {
+		page.Spec.ReleaseSnapshot = snapName
+	}
+
+	if err := c.pageService.UpdatePage(ctx.Request.Context(), page); err != nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update page with snapshot"})
+		return
 	}
 
 	ctx.JSON(http.StatusCreated, convertPageToHaloFormat(*page))
@@ -330,6 +340,22 @@ func (c *PageController) PublishPage(ctx *gin.Context) {
 	page.Spec.PublishTime = &now
 	page.Metadata.Labels[content.PostLabelPublished] = "true"
 
+	// Set permalink
+	if page.Status.Permalink == "" {
+		page.Status.Permalink = fmt.Sprintf("/page/%s", page.Spec.Slug)
+	}
+
+	// Set excerpt if auto-generate is enabled
+	if page.Spec.Excerpt.AutoGenerate && page.Status.Excerpt == "" {
+		excerpt := c.generatePageExcerpt(ctx.Request.Context(), page)
+		if excerpt != "" {
+			page.Status.Excerpt = excerpt
+		}
+	}
+
+	// Set phase
+	page.Status.Phase = string(content.PostPhasePublished)
+
 	if err := c.pageService.UpdatePage(ctx.Request.Context(), page); err != nil {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -371,6 +397,12 @@ func (c *PageController) PatchPage(ctx *gin.Context) {
 	if err := ctx.ShouldBindJSON(&patch); err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
+	}
+
+	if metadata, ok := patch["metadata"].(map[string]interface{}); ok {
+		if version, ok := metadata["version"].(float64); ok {
+			page.Metadata.Version = int64(version)
+		}
 	}
 
 	if spec, ok := patch["spec"].(map[string]interface{}); ok {
@@ -733,6 +765,7 @@ func convertPageToHaloFormat(page content.SinglePage) map[string]interface{} {
 		"kind":       content.SinglePageKind,
 		"metadata": map[string]interface{}{
 			"name":              page.Metadata.Name,
+			"version":           page.Metadata.Version,
 			"creationTimestamp": page.Metadata.CreationTimestamp,
 			"labels":            page.Metadata.Labels,
 			"annotations":       page.Metadata.Annotations,
@@ -942,4 +975,54 @@ func getExcerptFromSpec(spec map[string]interface{}) content.PostExcerpt {
 		}
 	}
 	return excerpt
+}
+
+func (c *PageController) generatePageExcerpt(ctx context.Context, page *content.SinglePage) string {
+	if page.Spec.ReleaseSnapshot == "" {
+		return ""
+	}
+
+	snap, err := c.snapshotService.GetSnapshot(ctx, page.Spec.ReleaseSnapshot)
+	if err != nil {
+		return ""
+	}
+
+	contentStr := snap.Spec.Content
+	if contentStr == "" {
+		return ""
+	}
+
+	// Remove HTML tags
+	text := stripHTMLTags(contentStr)
+
+	// Trim whitespace
+	text = strings.TrimSpace(text)
+
+	// Limit to 150 characters
+	if len(text) > 150 {
+		text = text[:150] + "..."
+	}
+
+	return text
+}
+
+func stripHTMLTags(html string) string {
+	var result strings.Builder
+	inTag := false
+
+	for _, r := range html {
+		if r == '<' {
+			inTag = true
+			continue
+		}
+		if r == '>' {
+			inTag = false
+			continue
+		}
+		if !inTag {
+			result.WriteRune(r)
+		}
+	}
+
+	return result.String()
 }

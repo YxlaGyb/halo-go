@@ -16,25 +16,32 @@ func (tr *ThemeRouter) getConfigMap(ctx context.Context, name string) *settings.
 }
 
 func (tr *ThemeRouter) loadSiteInfoConfig(ctx context.Context, site *SiteData) {
-	cm := tr.getConfigMap(ctx, "basic")
+	cm := tr.getConfigMap(ctx, "system")
 	if cm == nil {
 		return
 	}
 
-	if title, ok := cm.Data["title"]; ok {
+	basicJson, ok := cm.Data["basic"]
+	if !ok || basicJson == "" {
+		return
+	}
+
+	var basicData map[string]interface{}
+	if err := json.Unmarshal([]byte(basicJson), &basicData); err != nil {
+		return
+	}
+
+	if title, ok := basicData["title"].(string); ok {
 		site.Title = title
 	}
-	if desc, ok := cm.Data["description"]; ok {
-		site.Description = desc
+	if subtitle, ok := basicData["subtitle"].(string); ok {
+		site.Subtitle = subtitle
 	}
-	if url, ok := cm.Data["externalUrl"]; ok {
-		site.URL = url
-	}
-	if logo, ok := cm.Data["logo"]; ok {
+	if logo, ok := basicData["logo"].(string); ok {
 		site.Logo = logo
 	}
-	if subtitle, ok := cm.Data["subtitle"]; ok {
-		site.Subtitle = subtitle
+	if url, ok := basicData["externalUrl"].(string); ok {
+		site.URL = url
 	}
 }
 

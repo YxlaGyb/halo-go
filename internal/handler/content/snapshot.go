@@ -158,15 +158,23 @@ func CreatePostSnapshot(postID uint, rawContent string, userID uint, snapshotSer
 
 var defaultSnapshotHandler *SnapshotHandler
 
-func init() {
-	defaultSnapshotHandler = &SnapshotHandler{}
+func InitSnapshotHandler(snapshotService service.SnapshotService) {
+	defaultSnapshotHandler = &SnapshotHandler{snapshotService: snapshotService}
 }
 
 func GetSnapshot(c *gin.Context) {
+	if defaultSnapshotHandler == nil || defaultSnapshotHandler.snapshotService == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "snapshot service not initialized"})
+		return
+	}
 	defaultSnapshotHandler.GetSnapshot(c)
 }
 
 func ListSnapshots(c *gin.Context) {
+	if defaultSnapshotHandler == nil || defaultSnapshotHandler.snapshotService == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "snapshot service not initialized"})
+		return
+	}
 	defaultSnapshotHandler.ListSnapshots(c)
 }
 

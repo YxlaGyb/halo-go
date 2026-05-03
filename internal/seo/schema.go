@@ -173,7 +173,7 @@ func (s *SchemaGenerator) GeneratePersonSchema(ctx context.Context, name, url, i
 func (s *SchemaGenerator) GenerateArticleSchema(ctx context.Context, post *content.Post) (string, error) {
 	authorName := "Anonymous"
 	if post.Spec.Owner != "" {
-		user := &security.User{}
+		user := security.NewUser(post.Spec.Owner)
 		if err := s.client.Get(ctx, post.Spec.Owner, user); err == nil {
 			authorName = user.Spec.DisplayName
 			if authorName == "" {

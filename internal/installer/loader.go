@@ -232,7 +232,7 @@ func (l *DataLoader) loadPosts(ctx context.Context, resources []Resource) error 
 		}
 
 		name := res.Metadata.Name
-		existingPost := &content.Post{}
+		existingPost := content.NewPost(name)
 		err := l.client.Get(ctx, name, existingPost)
 		if err != nil {
 			post := content.NewPost(name)
@@ -289,7 +289,7 @@ func (l *DataLoader) loadPages(ctx context.Context, resources []Resource) error 
 		}
 
 		name := res.Metadata.Name
-		existingPage := &content.SinglePage{}
+		existingPage := content.NewSinglePage(name)
 		err := l.client.Get(ctx, name, existingPage)
 		if err != nil {
 			page := content.NewSinglePage(name)

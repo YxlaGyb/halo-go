@@ -27,7 +27,7 @@ func (r *postRepository) Save(ctx context.Context, post *content.Post) error {
 }
 
 func (r *postRepository) FindByName(ctx context.Context, name string) (*content.Post, error) {
-	post := &content.Post{}
+	post := content.NewPost(name)
 	err := r.client.Get(ctx, name, post)
 	if err != nil {
 		return nil, err

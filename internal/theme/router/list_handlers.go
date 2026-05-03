@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"sort"
 	"time"
 
 	"openolah/internal/extension/content"
@@ -234,9 +235,20 @@ func (tr *ThemeRouter) handleArchives(c *gin.Context) {
 
 	archivePosts := make(map[int][]*content.Post)
 	for _, post := range posts {
-		year := post.Metadata.CreationTimestamp.Year()
+		var year int
+		if post.Spec.PublishTime != nil {
+			year = post.Spec.PublishTime.Year()
+		} else {
+			year = post.Metadata.CreationTimestamp.Year()
+		}
 		archivePosts[year] = append(archivePosts[year], post)
 	}
+
+	years := make([]int, 0, len(archivePosts))
+	for year := range archivePosts {
+		years = append(years, year)
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(years)))
 
 	site := tr.loadSiteData(c.Request.Context())
 
@@ -246,6 +258,7 @@ func (tr *ThemeRouter) handleArchives(c *gin.Context) {
 	data := PageData{
 		Site:         site,
 		ArchivePosts: archivePosts,
+		ArchiveYears: years,
 		TagNameMap:   tagNameMap,
 		Tags:         tags,
 	}

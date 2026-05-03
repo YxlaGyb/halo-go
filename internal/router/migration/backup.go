@@ -23,9 +23,24 @@ func (r *BackupRouter) Register(engine *gin.Engine, deps *router.Dependencies) {
 	protected := engine.Group(gvMigration.Path())
 	protected.Use(middleware.AuthMiddleware())
 	{
-		protected.GET("/backups", console.ListBackups)
 		protected.POST("/backups", console.CreateBackup)
-		protected.GET("/backups/:filename", console.DownloadBackup)
-		protected.DELETE("/backups/:filename", console.DeleteBackup)
+		protected.GET("/backups", console.ListBackups)
+		protected.GET("/backups/:name", console.GetBackup)
+		protected.GET("/backups/:name/download", console.DownloadBackup)
+		protected.DELETE("/backups/:name", console.DeleteBackup)
+		protected.POST("/restorations", console.RestoreBackup)
+	}
+
+	gvConsoleAPI := router.GroupVersion{
+		Group:   "console.api.migration.halo.run",
+		Version: "v1alpha1",
+	}
+
+	consoleAPI := engine.Group(gvConsoleAPI.Path())
+	consoleAPI.Use(middleware.AuthMiddleware())
+	{
+		consoleAPI.GET("/backups/:name/files/:filename", console.DownloadBackupByName)
+		consoleAPI.POST("/restorations", console.RestoreBackupByUpload)
+		consoleAPI.GET("/backup-files", console.ListBackupFiles)
 	}
 }

@@ -5,6 +5,8 @@ import (
 
 	"openolah/internal/extension/content"
 	"openolah/internal/extension/core"
+	"openolah/internal/extension/migration"
+	"openolah/internal/extension/plugin"
 	"openolah/internal/extension/resource"
 	"openolah/internal/extension/security"
 	"openolah/internal/extension/settings"
@@ -17,6 +19,8 @@ func NewDefaultSchemeManager() *resource.SchemeManager {
 	registerSecuritySchemes(mgr)
 	registerSettingSchemes(mgr)
 	registerCoreSchemes(mgr)
+	registerPluginSchemes(mgr)
+	registerMigrationSchemes(mgr)
 
 	return mgr
 }
@@ -145,5 +149,23 @@ func registerCoreSchemes(mgr *resource.SchemeManager) {
 		core.MediaFilePlural,
 		core.MediaFileSingular,
 		reflect.TypeOf(core.MediaFile{}),
+	))
+}
+
+func registerPluginSchemes(mgr *resource.SchemeManager) {
+	mgr.Register(resource.NewScheme(
+		resource.GroupVersionKind{Group: plugin.PluginGroup, Version: plugin.PluginVersion, Kind: plugin.PluginKind},
+		"plugins",
+		"plugin",
+		reflect.TypeOf(plugin.Plugin{}),
+	))
+}
+
+func registerMigrationSchemes(mgr *resource.SchemeManager) {
+	mgr.Register(resource.NewScheme(
+		resource.GroupVersionKind{Group: migration.BackupGroup, Version: migration.BackupVersion, Kind: migration.BackupKind},
+		migration.BackupPlural,
+		migration.BackupSingular,
+		reflect.TypeOf(migration.Backup{}),
 	))
 }

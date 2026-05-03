@@ -10,7 +10,6 @@ import (
 	"openolah/internal/extension/content"
 	"openolah/internal/extension/core"
 	"openolah/internal/extension/resource"
-	"openolah/internal/extension/security"
 	"openolah/internal/models"
 )
 
@@ -110,18 +109,12 @@ type UserStats struct {
 }
 
 func (s *StatsService) GetUserStats(ctx context.Context) (*UserStats, error) {
-	gvk := resource.GroupVersionKind{
-		Group:   security.UserGroup,
-		Version: security.UserVersion,
-		Kind:    security.UserKind,
+	var count int64
+	if err := s.db.WithContext(ctx).Model(&models.User{}).Count(&count).Error; err != nil {
+		return nil, fmt.Errorf("failed to count users: %w", err)
 	}
 
-	exts, err := s.extClient.List(ctx, gvk, resource.ListOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("failed to list users: %w", err)
-	}
-
-	return &UserStats{Total: int64(len(exts))}, nil
+	return &UserStats{Total: count}, nil
 }
 
 type VisitStats struct {
@@ -218,12 +211,6 @@ func (s *StatsService) GetStats(ctx context.Context) (*SimpleDashboardStats, err
 		Kind:    content.PostKind,
 	}
 
-	userGvk := resource.GroupVersionKind{
-		Group:   security.UserGroup,
-		Version: security.UserVersion,
-		Kind:    security.UserKind,
-	}
-
 	var visits, comments, approvedComments, upvotes int64
 
 	postExts, err := s.extClient.List(ctx, postGvk, resource.ListOptions{})
@@ -254,9 +241,8 @@ func (s *StatsService) GetStats(ctx context.Context) (*SimpleDashboardStats, err
 
 	var users, posts int64
 
-	userExts, err := s.extClient.List(ctx, userGvk, resource.ListOptions{})
-	if err == nil {
-		users = int64(len(userExts))
+	if err := s.db.WithContext(ctx).Model(&models.User{}).Count(&users).Error; err != nil {
+		users = 0
 	}
 
 	for _, ext := range postExts {
