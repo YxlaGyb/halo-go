@@ -76,6 +76,7 @@ func (s *ExtensionStoreBackup) ImportExtensionStores(ctx context.Context, reader
 	decoder := json.NewDecoder(reader)
 
 	return total, s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 清除所有现有数据（包括用户数据，因为备份中已包含）
 		if err := tx.Where("1 = 1").Delete(&resource.ExtensionStoreRecord{}).Error; err != nil {
 			return fmt.Errorf("failed to clear extension stores: %w", err)
 		}

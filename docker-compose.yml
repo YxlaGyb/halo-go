@@ -1,0 +1,58 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: openolah-postgres
+    environment:
+      POSTGRES_USER: openolah
+      POSTGRES_PASSWORD: openolah123
+      POSTGRES_DB: openolah
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U openolah -d openolah"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - openolah-network
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: openolah-app
+    environment:
+      # 数据库配置 - 使用环境变量覆盖配置文件
+      SPRING_DATASOURCE_URL: "host=postgres user=openolah password=openolah123 dbname=openolah port=5432 sslmode=disable TimeZone=Asia/Shanghai"
+      SPRING_DATASOURCE_DRIVER_CLASS_NAME: "postgresql"
+      # 服务器配置
+      SERVER_PORT: "8090"
+      SERVER_MODE: "release"
+      # 日志配置
+      LOGGING_LEVEL_ROOT: "info"
+      # 缓存配置
+      CACHE_TYPE: "memory"
+      CACHE_DEFAULT_TTL: "300"
+    ports:
+      - "8090:8090"
+    volumes:
+      - app_data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - openolah-network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+    driver: local
+  app_data:
+    driver: local
+
+networks:
+  openolah-network:
+    driver: bridge

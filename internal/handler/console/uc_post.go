@@ -195,11 +195,13 @@ func GetMyPostDraft(c *gin.Context) {
 		"kind":       content.SnapshotKind,
 		"metadata": gin.H{
 			"name": result.SnapshotName,
+			"annotations": gin.H{
+				"content.halo.run/patched-content": result.Content,
+				"content.halo.run/patched-raw":     result.Raw,
+			},
 		},
 		"spec": gin.H{
-			"rawContent": result.Raw,
-			"content":    result.Content,
-			"rawType":    result.RawType,
+			"rawType": result.RawType,
 		},
 	})
 }

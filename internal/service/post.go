@@ -152,7 +152,11 @@ func (s *postService) ListPosts(ctx context.Context, opts resource.ListOptions) 
 }
 
 func (s *postService) UpdatePost(ctx context.Context, post *content.Post) error {
-	return s.client.Update(ctx, post)
+	if err := s.client.Update(ctx, post); err != nil {
+		return err
+	}
+	s.indexPostAsync(post)
+	return nil
 }
 
 func (s *postService) DeletePost(ctx context.Context, name string) error {
@@ -269,9 +273,14 @@ func (s *postService) GetHeadContent(ctx context.Context, name string) (*Content
 		return &ContentResult{SnapshotName: post.Spec.HeadSnapshot, RawType: "HTML"}, nil
 	}
 
+	raw := snap.Spec.RawContent
+	if raw == "" {
+		raw = snap.Spec.Content
+	}
+
 	return &ContentResult{
 		SnapshotName: post.Spec.HeadSnapshot,
-		Raw:          snap.Spec.RawContent,
+		Raw:          raw,
 		Content:      snap.Spec.Content,
 		RawType:      snap.Spec.RawType,
 	}, nil
@@ -560,10 +569,30 @@ func (s *postService) indexPostAsync(post *content.Post) {
 		return
 	}
 	go func() {
+		if !post.IsPublished() || post.IsRecycled() {
+			docID := search.DocumentTypePost + "-" + post.Metadata.Name
+			if err := s.searchEngine.Delete([]string{docID}); err != nil {
+				log.Error().Err(err).Str("postName", post.Metadata.Name).Msg("Failed to delete post index")
+			} else {
+				log.Debug().Str("postName", post.Metadata.Name).Msg("Post index deleted (not published)")
+			}
+			return
+		}
+
 		contentStr := ""
-		if post.Spec.ReleaseSnapshot != "" {
-			snap, err := s.snapService.GetSnapshot(context.Background(), post.Spec.ReleaseSnapshot)
+		snapshotName := post.Spec.ReleaseSnapshot
+		if snapshotName == "" {
+			snapshotName = post.Spec.HeadSnapshot
+		}
+		if snapshotName != "" {
+			snap, err := s.snapService.GetSnapshot(context.Background(), snapshotName)
 			if err == nil {
+				contentStr = snap.Spec.Content
+			}
+		}
+		if len(contentStr) < 50 && post.Spec.HeadSnapshot != "" && post.Spec.HeadSnapshot != snapshotName {
+			snap, err := s.snapService.GetSnapshot(context.Background(), post.Spec.HeadSnapshot)
+			if err == nil && len(snap.Spec.Content) > len(contentStr) {
 				contentStr = snap.Spec.Content
 			}
 		}

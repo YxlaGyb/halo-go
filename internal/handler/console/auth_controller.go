@@ -32,23 +32,6 @@ type LoginRequest struct {
 	Password string `json:"password" binding:"required"`
 }
 
-type LegacyUserModel struct {
-	ID          uint      `gorm:"primaryKey"`
-	Username    string    `gorm:"column:username"`
-	Email       string    `gorm:"column:email"`
-	Password    string    `gorm:"column:password"`
-	Nickname    string    `gorm:"column:nickname"`
-	Avatar      string    `gorm:"column:avatar"`
-	Role        string    `gorm:"column:role"`
-	Description string    `gorm:"column:description"`
-	CreatedAt   time.Time `gorm:"column:created_at"`
-	UpdatedAt   time.Time `gorm:"column:updated_at"`
-}
-
-func (LegacyUserModel) TableName() string {
-	return "users"
-}
-
 func (c *AuthController) Register(ctx *gin.Context) {
 	var req RegisterRequest
 	if err := ctx.ShouldBindJSON(&req); err != nil {
@@ -91,15 +74,6 @@ func (c *AuthController) Login(ctx *gin.Context) {
 
 	user, err := c.userService.GetUserByUsername(ctx.Request.Context(), req.Username)
 	if err != nil || user == nil {
-		if DB != nil {
-			var legacyUser LegacyUserModel
-			if err := DB.Where("username = ?", req.Username).First(&legacyUser).Error; err == nil {
-				if err := bcrypt.CompareHashAndPassword([]byte(legacyUser.Password), []byte(req.Password)); err == nil {
-					c.loginSuccess(ctx, legacyUser.Username, legacyUser.Nickname, legacyUser.Email, legacyUser.Avatar, legacyUser.Role, legacyUser.CreatedAt)
-					return
-				}
-			}
-		}
 		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credentials"})
 		return
 	}

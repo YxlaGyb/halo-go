@@ -10,10 +10,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/rs/zerolog/log"
 
 	"openolah/internal/extension/content"
 	"openolah/internal/extension/resource"
 	"openolah/internal/handler/shared"
+	"openolah/internal/search"
 )
 
 type PostFieldSelector struct {
@@ -331,6 +333,10 @@ func UpdatePostContentApi(c *gin.Context) {
 		return
 	}
 
+	if post.IsPublished() {
+		indexPostAsync(post)
+	}
+
 	c.JSON(http.StatusOK, convertPostToHaloFormat(*post))
 }
 
@@ -431,6 +437,10 @@ func PatchPost(c *gin.Context) {
 		return
 	}
 
+	if post.IsPublished() {
+		indexPostAsync(post)
+	}
+
 	c.JSON(http.StatusOK, convertPostToHaloFormat(*post))
 }
 
@@ -486,6 +496,8 @@ func PublishPost(c *gin.Context) {
 		return
 	}
 
+	indexPostAsync(post)
+
 	c.JSON(http.StatusOK, convertPostToHaloFormat(*post))
 }
 
@@ -505,6 +517,8 @@ func UnpublishPost(c *gin.Context) {
 		return
 	}
 
+	deletePostIndexAsync(post.Metadata.Name)
+
 	c.JSON(http.StatusOK, convertPostToHaloFormat(*post))
 }
 
@@ -520,14 +534,21 @@ func GetPostHeadContent(c *gin.Context) {
 	if post.Spec.HeadSnapshot != "" {
 		snap, err := shared.GetSnapshot(c.Request.Context(), post.Spec.HeadSnapshot)
 		if err == nil {
+			raw := snap.Spec.RawContent
+			if raw == "" || strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(raw, "<p style=\"\"></p>", ""), "<p></p>", "")) == "" {
+				raw = snap.Spec.Content
+			}
 			c.JSON(http.StatusOK, gin.H{
-				"content": snap.Spec.Content,
+				"snapshotName": post.Spec.HeadSnapshot,
+				"raw":          raw,
+				"content":      snap.Spec.Content,
+				"rawType":      snap.Spec.RawType,
 			})
 			return
 		}
 	}
 
-	c.JSON(http.StatusOK, gin.H{"content": ""})
+	c.JSON(http.StatusOK, gin.H{"snapshotName": "", "raw": "", "content": "", "rawType": "HTML"})
 }
 
 func convertPostToHaloFormat(post content.Post) map[string]interface{} {
@@ -588,6 +609,8 @@ func RecyclePost(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+
+	deletePostIndexAsync(post.Metadata.Name)
 
 	c.JSON(http.StatusOK, convertPostToHaloFormat(*post))
 }
@@ -650,6 +673,10 @@ func UpdatePostContent(c *gin.Context) {
 		return
 	}
 
+	if post.IsPublished() {
+		indexPostAsync(post)
+	}
+
 	c.JSON(http.StatusOK, convertPostToHaloFormat(*post))
 }
 
@@ -695,4 +722,53 @@ func generatePostExcerpt(ctx context.Context, post *content.Post) string {
 	}
 
 	return text
+}
+
+func indexPostAsync(post *content.Post) {
+	if SearchEngine == nil || !SearchEngine.Available() {
+		return
+	}
+	go func() {
+		if !post.IsPublished() || post.IsRecycled() {
+			docID := search.DocumentTypePost + "-" + post.Metadata.Name
+			if err := SearchEngine.Delete([]string{docID}); err != nil {
+				log.Error().Err(err).Str("postName", post.Metadata.Name).Msg("Failed to delete post index")
+			} else {
+				log.Debug().Str("postName", post.Metadata.Name).Msg("Post index deleted (not published)")
+			}
+			return
+		}
+
+		contentStr := ""
+		snapshotName := post.Spec.ReleaseSnapshot
+		if snapshotName == "" {
+			snapshotName = post.Spec.HeadSnapshot
+		}
+		if snapshotName != "" {
+			snap, err := shared.GetSnapshot(context.Background(), snapshotName)
+			if err == nil {
+				contentStr = snap.Spec.Content
+			}
+		}
+		doc := search.ConvertPostToDocument(post, contentStr)
+		if err := SearchEngine.AddOrUpdate([]*search.Document{doc}); err != nil {
+			log.Error().Err(err).Str("postName", post.Metadata.Name).Msg("Failed to index post")
+		} else {
+			log.Debug().Str("postName", post.Metadata.Name).Msg("Post indexed successfully")
+		}
+	}()
+}
+
+func deletePostIndexAsync(postName string) {
+	if SearchEngine == nil || !SearchEngine.Available() {
+		return
+	}
+	go func() {
+		docID := search.DocumentTypePost + "-" + postName
+		if err := SearchEngine.Delete([]string{docID}); err != nil {
+			log.Error().Err(err).Str("postName", postName).Msg("Failed to delete post index")
+		} else {
+			log.Debug().Str("postName", postName).Msg("Post index deleted successfully")
+		}
+	}()
 }

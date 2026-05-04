@@ -273,6 +273,125 @@ func (c *PageController) CreatePage(ctx *gin.Context) {
 	ctx.JSON(http.StatusCreated, convertPageToHaloFormat(*page))
 }
 
+func (c *PageController) UpdatePageFull(ctx *gin.Context) {
+	name := ctx.Param("id")
+
+	existingPage, err := c.pageService.GetPage(ctx.Request.Context(), name)
+	if err != nil {
+		ctx.JSON(http.StatusNotFound, gin.H{"error": "page not found"})
+		return
+	}
+
+	var req map[string]interface{}
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if metadata, ok := req["metadata"].(map[string]interface{}); ok {
+		if version, ok := metadata["version"].(float64); ok {
+			existingPage.Metadata.Version = int64(version)
+		}
+		if annotations, ok := metadata["annotations"].(map[string]interface{}); ok {
+			if existingPage.Metadata.Annotations == nil {
+				existingPage.Metadata.Annotations = make(map[string]string)
+			}
+			for k, v := range annotations {
+				if vs, ok := v.(string); ok {
+					existingPage.Metadata.Annotations[k] = vs
+				}
+			}
+		}
+		if labels, ok := metadata["labels"].(map[string]interface{}); ok {
+			if existingPage.Metadata.Labels == nil {
+				existingPage.Metadata.Labels = make(map[string]string)
+			}
+			for k, v := range labels {
+				if vs, ok := v.(string); ok {
+					existingPage.Metadata.Labels[k] = vs
+				}
+			}
+		}
+	}
+
+	if spec, ok := req["spec"].(map[string]interface{}); ok {
+		if title, ok := spec["title"].(string); ok {
+			existingPage.Spec.Title = title
+		}
+		if slug, ok := spec["slug"].(string); ok {
+			existingPage.Spec.Slug = slug
+		}
+		if template, ok := spec["template"].(string); ok {
+			existingPage.Spec.Template = template
+		}
+		if cover, ok := spec["cover"].(string); ok {
+			existingPage.Spec.Cover = cover
+		}
+		if owner, ok := spec["owner"].(string); ok {
+			existingPage.Spec.Owner = owner
+		}
+		if deleted, ok := spec["deleted"].(bool); ok {
+			existingPage.Spec.Deleted = deleted
+		}
+		if publish, ok := spec["publish"].(bool); ok {
+			if publish && !existingPage.Spec.Publish {
+				now := time.Now()
+				existingPage.Spec.PublishTime = &now
+			}
+			existingPage.Spec.Publish = publish
+			if publish {
+				existingPage.Metadata.Labels[content.PostLabelPublished] = "true"
+			} else {
+				existingPage.Metadata.Labels[content.PostLabelPublished] = "false"
+			}
+		}
+		if pinned, ok := spec["pinned"].(bool); ok {
+			existingPage.Spec.Pinned = pinned
+		}
+		if allowComment, ok := spec["allowComment"].(bool); ok {
+			existingPage.Spec.AllowComment = allowComment
+		}
+		if visible, ok := spec["visible"].(string); ok {
+			switch visible {
+			case "PRIVATE":
+				existingPage.Spec.Visible = content.VisiblePrivate
+			case "INTERNAL":
+				existingPage.Spec.Visible = content.VisibleInternal
+			default:
+				existingPage.Spec.Visible = content.VisiblePublic
+			}
+			existingPage.Metadata.Labels[content.PostLabelVisible] = visible
+		}
+		if priority, ok := spec["priority"].(float64); ok {
+			existingPage.Spec.Priority = int(priority)
+		}
+		if headSnapshot, ok := spec["headSnapshot"].(string); ok {
+			existingPage.Spec.HeadSnapshot = headSnapshot
+		}
+		if releaseSnapshot, ok := spec["releaseSnapshot"].(string); ok {
+			existingPage.Spec.ReleaseSnapshot = releaseSnapshot
+		}
+		if baseSnapshot, ok := spec["baseSnapshot"].(string); ok {
+			existingPage.Spec.BaseSnapshot = baseSnapshot
+		}
+		if excerpt, ok := spec["excerpt"].(map[string]interface{}); ok {
+			if autoGen, ok := excerpt["autoGenerate"].(bool); ok {
+				existingPage.Spec.Excerpt.AutoGenerate = autoGen
+			}
+			if raw, ok := excerpt["raw"].(string); ok {
+				existingPage.Spec.Excerpt.Raw = raw
+			}
+		}
+	}
+
+	if err := c.pageService.UpdatePage(ctx.Request.Context(), existingPage); err != nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	ctx.JSON(http.StatusOK, convertPageToHaloFormat(*existingPage))
+}
+
 func (c *PageController) UpdatePage(ctx *gin.Context) {
 	name := ctx.Param("id")
 
@@ -820,7 +939,7 @@ func GetPageSnapshotContent(c *gin.Context) {
 }
 
 func UpdatePageFull(c *gin.Context) {
-	defaultPageController.UpdatePage(c)
+	defaultPageController.UpdatePageFull(c)
 }
 
 func PatchPage(c *gin.Context) {

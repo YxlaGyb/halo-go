@@ -139,9 +139,12 @@ func (tr *ThemeRouter) handlePage(c *gin.Context) {
 
 	site := tr.loadSiteData(c.Request.Context())
 
+	tags := tr.loadAllTags(c.Request.Context())
+
 	data := PageData{
 		Site: site,
 		Page: page,
+		Tags: tags,
 	}
 
 	tr.renderTemplate(c, "page.html", data)

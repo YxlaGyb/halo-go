@@ -103,7 +103,7 @@ func (s *PostgresExtensionStore) Count(ctx context.Context, gvk GroupVersionKind
 
 	if len(opts.Labels) > 0 {
 		for k, v := range opts.Labels {
-			query = query.Where("json_extract(json_extract(data, '$.metadata.labels'), '$.\""+k+"\"') = ?", v)
+			query = query.Where("data->'metadata'->'labels'->>? = ?", k, v)
 		}
 	}
 
@@ -121,7 +121,7 @@ func (s *PostgresExtensionStore) List(ctx context.Context, gvk GroupVersionKind,
 
 	if len(opts.Labels) > 0 {
 		for k, v := range opts.Labels {
-			query = query.Where("json_extract(json_extract(data, '$.metadata.labels'), '$.\""+k+"\"') = ?", v)
+			query = query.Where("data->'metadata'->'labels'->>? = ?", k, v)
 		}
 	}
 
@@ -227,21 +227,30 @@ func (s *PostgresExtensionStore) WithTx(tx *gorm.DB) ExtensionStore {
 }
 
 func (s *PostgresExtensionStore) buildKey(ext Extension) string {
+	meta := ext.GetMetadata()
 	apiVersion := ext.GetAPIVersion()
-	return s.buildKeyFromParts(
-		GroupVersionKind{
-			Group:   extGroupVersion(apiVersion),
-			Version: extVersion(apiVersion),
-			Kind:    ext.GetKind(),
-		},
-		ext.GetMetadata().Name,
-	)
+	kind := ext.GetKind()
+	return s.buildKeyFromPartsString(apiVersion, kind, meta.Name)
 }
 
 func (s *PostgresExtensionStore) buildKeyFromParts(gvk GroupVersionKind, name string) string {
-	return fmt.Sprintf("%s/%s/%s", gvk.GroupVersion(), gvk.Kind, name)
+	// 构建 APIVersion：如果有 Group，则为 group/version，否则为 version
+	apiVersion := gvk.Version
+	if gvk.Group != "" {
+		apiVersion = gvk.Group + "/" + gvk.Version
+	}
+	return fmt.Sprintf("%s/%s/%s", apiVersion, gvk.Kind, name)
+}
+
+func (s *PostgresExtensionStore) buildKeyFromPartsString(apiVersion, kind, name string) string {
+	return fmt.Sprintf("%s/%s/%s", apiVersion, kind, name)
 }
 
 func (s *PostgresExtensionStore) buildPrefix(gvk GroupVersionKind) string {
-	return fmt.Sprintf("%s/%s/", gvk.GroupVersion(), gvk.Kind)
+	// 构建 APIVersion：如果有 Group，则为 group/version，否则为 version
+	apiVersion := gvk.Version
+	if gvk.Group != "" {
+		apiVersion = gvk.Group + "/" + gvk.Version
+	}
+	return fmt.Sprintf("%s/%s/", apiVersion, gvk.Kind)
 }

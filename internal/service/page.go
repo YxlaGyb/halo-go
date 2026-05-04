@@ -107,10 +107,30 @@ func (s *pageService) indexPageAsync(page *content.SinglePage) {
 		return
 	}
 	go func() {
+		if !page.IsPublished() || page.IsDeleted() {
+			docID := search.DocumentTypeSinglePage + "-" + page.Metadata.Name
+			if err := s.searchEngine.Delete([]string{docID}); err != nil {
+				log.Error().Err(err).Str("pageName", page.Metadata.Name).Msg("Failed to delete page index")
+			} else {
+				log.Debug().Str("pageName", page.Metadata.Name).Msg("Page index deleted (not published)")
+			}
+			return
+		}
+
 		contentStr := ""
-		if page.Spec.ReleaseSnapshot != "" {
-			snap, err := s.snapService.GetSnapshot(context.Background(), page.Spec.ReleaseSnapshot)
+		snapshotName := page.Spec.ReleaseSnapshot
+		if snapshotName == "" {
+			snapshotName = page.Spec.HeadSnapshot
+		}
+		if snapshotName != "" {
+			snap, err := s.snapService.GetSnapshot(context.Background(), snapshotName)
 			if err == nil {
+				contentStr = snap.Spec.Content
+			}
+		}
+		if len(contentStr) < 50 && page.Spec.HeadSnapshot != "" && page.Spec.HeadSnapshot != snapshotName {
+			snap, err := s.snapService.GetSnapshot(context.Background(), page.Spec.HeadSnapshot)
+			if err == nil && len(snap.Spec.Content) > len(contentStr) {
 				contentStr = snap.Spec.Content
 			}
 		}

@@ -69,10 +69,12 @@ func initServices(db *gorm.DB, r *gin.Engine, searchEngine search.SearchEngine) 
 	schemeMgr := scheme.NewDefaultSchemeManager()
 	extStore := resource.NewPostgresExtensionStore(db, schemeMgr)
 	extClient := resource.NewExtensionClient(extStore, schemeMgr)
+	
+	handlerConsole.SetSearchEngine(searchEngine)
 	handlerConsole.SetExtensionClient(extClient)
 
-	handlerConsole.SetStatsService(stats.NewStatsService(db, extClient))
-	handlerConsole.SetSearchEngine(searchEngine)
+	statsService := stats.NewStatsService(db, extClient)
+	handlerConsole.SetStatsService(statsService)
 
 	appSetup.InitDB(db)
 	handlerConsole.InitBackupServices(db, extClient, DefaultDataDir, DefaultDataDir+"/backups")
@@ -119,7 +121,7 @@ func initServices(db *gorm.DB, r *gin.Engine, searchEngine search.SearchEngine) 
 	return &router.Dependencies{
 		DB:             db,
 		ExtClient:      extClient,
-		StatsService:   stats.NewStatsService(db, extClient),
+		StatsService:   statsService,
 		ThemeManager:   themeManager,
 		TemplateEngine: templateEngine,
 		ResourceCache:  resourceCache,

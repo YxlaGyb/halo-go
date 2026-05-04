@@ -456,7 +456,7 @@ func (e *TantivySearchEngine) Search(opt *SearchOption) (*SearchResult, error) {
 
 		description := hit.Description
 		if containsKeyword(hit.Content, opt.Keyword) {
-			snippet := extractSnippet(hit.Content, opt.Keyword, 80)
+			snippet := extractSnippet(hit.Content, opt.Keyword, 32)
 			if snippet != "" {
 				description = snippet
 			}

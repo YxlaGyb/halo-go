@@ -1,0 +1,25 @@
+server:
+  port: 8090
+  mode: release
+
+spring:
+  datasource:
+    url: "host=postgres user=openolah password=openolah123 dbname=openolah port=5432 sslmode=disable TimeZone=Asia/Shanghai"
+    driver-class-name: postgresql
+  redis:
+    host: 127.0.0.1
+    port: 6379
+
+logging:
+  level:
+    root: info
+  file:
+    name: data/logs/openolah.log
+
+cache:
+  type: memory
+  default_ttl: 300
+
+debug:
+  enabled: false
+  errors_only: false
